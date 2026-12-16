@@ -25,6 +25,7 @@ from PyQt6.QtCore import (
     QStandardPaths,
     QEasingCurve,
     QPropertyAnimation,
+    QSettings,
     Qt,
     QTimer,
     pyqtSignal,
@@ -310,8 +311,18 @@ def _date_divider_label(day: date, today: date | None = None) -> str:
 class ConnectPage(QWidget):
     connect_requested = pyqtSignal(str, int)  # bootstrap multiaddr, hops
 
-    def __init__(self) -> None:
+    def __init__(self, settings=None) -> None:
         super().__init__()
+        self._settings = (settings if settings is not None
+                          else QSettings("NP4", "np4chat"))
+        saved_bootstrap = self._settings.value("bootstrap", "", type=str) or ""
+        saved_hops = self._settings.value("hops", "1", type=str) or "1"
+        try:
+            hops_value = int(saved_hops)
+            if not 1 <= hops_value <= 25:
+                saved_hops = "1"
+        except ValueError:
+            saved_hops = "1"
         self.setObjectName("page")
         outer = QVBoxLayout(self)
         outer.setContentsMargins(32, 24, 32, 24)
@@ -387,7 +398,7 @@ class ConnectPage(QWidget):
         field_label = QLabel("Bootstrap 节点")
         field_label.setObjectName("fieldLabel")
         card_layout.addWidget(field_label)
-        self.bootstrap = QLineEdit(BOOTSTRAP_ENV)
+        self.bootstrap = QLineEdit(BOOTSTRAP_ENV or saved_bootstrap)
         self.bootstrap.setPlaceholderText("/ip4/203.0.113.7/tcp/4000/p2p/12D3KooW...")
         self.bootstrap.setClearButtonEnabled(True)
         self.bootstrap.setFixedHeight(42)
@@ -406,7 +417,7 @@ class ConnectPage(QWidget):
         hops_label = QLabel("洋葱跳数")
         hops_label.setObjectName("fieldLabel")
         hops_row.addWidget(hops_label)
-        self.hops = QLineEdit("1")
+        self.hops = QLineEdit(saved_hops)
         self.hops.setFixedSize(68, 40)
         self.hops.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hops.setToolTip("1–25；单服务器部署保持 1")
@@ -462,6 +473,8 @@ class ConnectPage(QWidget):
         if not 1 <= hops <= 25:
             self._set_status("跳数必须是 1–25 的整数", "error")
             return
+        self._settings.setValue("bootstrap", bootstrap)
+        self._settings.setValue("hops", str(hops))
         self.connect_btn.setEnabled(False)
         self.connect_btn.setText("正在连接…")
         self._set_status("正在创建节点，加载身份并启动网络…", "muted")

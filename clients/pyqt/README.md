@@ -28,6 +28,8 @@ NP4_LIB=/path/to/libnp4bridge.dylib python main.py   # 或手动指定
 
 公网服务器跑 `bootstrap start`（bootstrap 兼任 relay，见 `go/cmd/bootstrap/README.md`），连接页填 multiaddr、hops 填 1。对方 Peer ID 填进输入框上方的栏位即可互发；消息经 sender-auth 标签归属——验证通过显示 **✓ 已验证 · 对方 ID**，否则显示 **⚠ 未验证来源**（照常投递，不静默丢弃）。
 
+上次校验通过的 bootstrap 与跳数会被记住（`NP4_BOOTSTRAP` 环境变量优先级更高），下次启动自动预填。
+
 演示模式（跳过手动连接）：
 
 ```bash
@@ -55,7 +57,7 @@ QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
 
 覆盖：重启后送达/验证状态恢复、迟到 ACK 关联、跨天日期分隔与完整时间持久化、
 清空记录与迟到 ACK、发送中防重复/行内错误/未知目的地确认、窄窗口无横向溢出、
-发送期间继续输入不被清空、非法 bootstrap / 跳数在发起原生连接前被拒绝。
+发送期间继续输入不被清空、上次连接配置恢复、非法 bootstrap / 跳数在发起原生连接前被拒绝。
 
 ## 调试与验收钩子
 

@@ -50,6 +50,8 @@ flutter run -d macos --dart-define=NP4_BOOTSTRAP=<multiaddr> --dart-define=NP4_A
 
 在公网服务器上跑 `bootstrap start`（bootstrap 现兼任 relay，见 `go/cmd/bootstrap/README.md`），把输出的 multiaddr 填进连接页，hops 用 **1**。两个客户端互相填对方的 Peer ID 即可匿名聊天。
 
+上次校验通过的 bootstrap 与跳数保存在 app support 目录的 `np4_connection.json`，下次启动自动预填（`--dart-define=NP4_BOOTSTRAP=...` 优先级更高）。
+
 ## 原生库构建（tool/build_native.sh）
 
 | 目标 | 产物 | 工具链 | 本仓库已验证 |

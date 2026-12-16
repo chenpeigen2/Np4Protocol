@@ -236,6 +236,36 @@ class ComposerBehaviorTest(unittest.TestCase):
         self.assertEqual(sent, [("unknown", "hi")])
 
 
+class _MemorySettings:
+    def __init__(self, values: dict | None = None) -> None:
+        self.values = values if values is not None else {}
+
+    def value(self, key: str, default="", type=None):  # noqa: A002
+        return self.values.get(key, default)
+
+    def setValue(self, key: str, value) -> None:  # noqa: N802
+        self.values[key] = value
+
+
+class ConnectionSettingsTest(unittest.TestCase):
+    def test_connect_page_restores_and_saves_last_connection(self) -> None:
+        store: dict = {}
+        page = main.ConnectPage(settings=_MemorySettings(store))
+        addr = "/ip4/127.0.0.1/tcp/4000/p2p/12D3KooWtest"
+        page.bootstrap.setText(addr)
+        page.hops.setText("2")
+        emitted: list[tuple[str, int]] = []
+        page.connect_requested.connect(
+            lambda bootstrap, hops: emitted.append((bootstrap, hops)))
+        page._emit_connect()
+        self.assertEqual(emitted, [(addr, 2)])
+        self.assertEqual(store, {"bootstrap": addr, "hops": "2"})
+
+        restored = main.ConnectPage(settings=_MemorySettings(store))
+        self.assertEqual(restored.bootstrap.text(), addr)
+        self.assertEqual(restored.hops.text(), "2")
+
+
 class MainWindowIntegrationTest(unittest.TestCase):
     def test_send_failure_is_reported_inline_without_modal(self) -> None:
         window = main.MainWindow()

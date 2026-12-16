@@ -4,6 +4,7 @@ import 'package:path_provider/path_provider.dart';
 import '../bridge/np4_bridge.dart';
 import '../bridge/np4_ffi.dart';
 import 'chat_screen.dart';
+import 'connection_settings.dart';
 import 'theme.dart';
 import 'transitions.dart';
 import 'validation.dart';
@@ -36,9 +37,27 @@ class _ConnectScreenState extends State<ConnectScreen> {
     super.initState();
     if (_kEnvBootstrap.isNotEmpty) {
       _bootstrapCtrl.text = _kEnvBootstrap;
+    } else {
+      _restoreLastConnection();
     }
     if (_kEnvAutoConnect && _kEnvBootstrap.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _connect());
+    }
+  }
+
+  Future<void> _restoreLastConnection() async {
+    try {
+      final support = await getApplicationSupportDirectory();
+      final saved = ConnectionSettings(
+        '${support.path}/np4_connection.json',
+      ).load();
+      if (!mounted || saved == null || _kEnvBootstrap.isNotEmpty) return;
+      setState(() {
+        _bootstrapCtrl.text = saved.bootstrap;
+        _hopsCtrl.text = '${saved.hops}';
+      });
+    } catch (_) {
+      // Path provider unavailable (tests) or storage unreadable — ignore.
     }
   }
 
@@ -70,6 +89,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
     try {
       final support = await getApplicationSupportDirectory();
+      ConnectionSettings('${support.path}/np4_connection.json')
+          .save(bootstrap: bootstrap, hops: hops);
       final identityPath = '${support.path}/np4_identity';
       final client = await connectFfi(Np4Config(
         identityPath: identityPath,
