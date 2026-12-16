@@ -1,6 +1,6 @@
 # Np4Protocol
 
-当前发布：**v0.0.2**
+当前发布：**v0.0.3**
 
 基于 **Mixnet（混洗网络）** 的匿名通信协议，以元数据保护为核心目标：通过对定长 cell 进行批量混洗、延迟与洋葱式逐跳加密，为收发双方提供匿名性，同时保证消息**可验证归属**（匿名但可验真）。
 
@@ -64,7 +64,7 @@ docs/          协议规范（protocol.md）与计划文档
 cd go
 go build -ldflags="-s -w" -o bin/bootstrap ./cmd/bootstrap/
 go build -ldflags="-s -w" -o bin/np4cli    ./cmd/np4cli/
-./bin/np4cli --version   # 0.0.2
+./bin/np4cli --version   # 0.0.3
 
 # 2. 启动 bootstrap（单服务器模式：DHT 种子 + relay + 准入/限速可选）
 ./bin/bootstrap start --port 4000 --identity ./boot.id --web 8080

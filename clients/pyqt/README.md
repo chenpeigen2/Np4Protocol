@@ -83,12 +83,17 @@ QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
 ## 打包分发（可选）
 
 ```bash
-tool/package.sh              # macOS .app（含品牌图标 + 原生库）
+tool/package.sh              # 本机平台：macOS .app / Windows 目录 / Linux 目录
 tool/package.sh console      # 带控制台输出的诊断版
 ```
 
-PyInstaller 打包（需 `.venv` 里装 `pyinstaller`）。原生库自动打进去并经
-`np4_bridge._candidate_dirs` 的 `_MEIPASS` 路径找到；windowed 版所有
-`[np4]` 日志重定向到 `~/Library/Application Support/np4chat/np4chat.log`
-（stdout 在 --windowed 下是空写入器，必须走文件才可排查）。Windows/Linux
-用同一脚本在本机打包（PyInstaller 不交叉编译）。
+PyInstaller 打包（需 `.venv` 里装 `pyinstaller`）。脚本会自动识别 host 并打包对应原生库：
+- macOS：`dist/np4chat.app`（`.venv/bin/python` + `libnp4bridge.dylib`）
+- Windows：`dist/np4chat/np4chat.exe`（`.venv/Scripts/python.exe` + `np4bridge.dll`）
+- Linux：`dist/np4chat/np4chat`（`.venv/bin/python` + `libnp4bridge.so`）
+
+原生库自动打进去并经 `np4_bridge._candidate_dirs` 的 `_MEIPASS` 路径找到；
+windowed 版所有 `[np4]` 日志重定向到应用数据目录（macOS 为
+`~/Library/Application Support/np4chat/np4chat.log`，stdout 在 --windowed
+下是空写入器，必须走文件才可排查）。PyInstaller 不交叉编译，三平台由
+Release 工作流分别在各自 runner 上打包。

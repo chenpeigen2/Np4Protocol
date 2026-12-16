@@ -303,7 +303,7 @@ class _MemorySettings:
 
 class ReleaseVersionTest(unittest.TestCase):
     def test_app_version_matches_release(self) -> None:
-        self.assertEqual(main.APP_VERSION, "0.0.2")
+        self.assertEqual(main.APP_VERSION, "0.0.3")
 
 
 class ConnectionSettingsTest(unittest.TestCase):

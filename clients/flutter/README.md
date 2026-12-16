@@ -81,6 +81,16 @@ flutter build apk --release --split-per-abi
 # 或商店分发：flutter build appbundle --release
 ```
 
+`v0.0.3` 起 Release 工作流同时构建桌面端三平台：
+- Linux x64：`flutter build linux --release` + `libnp4bridge.so` → tar.gz
+- Windows x64：`flutter build windows --release` + `np4bridge.dll` → zip
+- macOS：`flutter build macos --release` + `libnp4bridge.dylib` 放入
+  `.app/Contents/Frameworks` 后 ad-hoc 签名 → zip（公开分发仍需 Apple
+  Developer ID 签名与 notarization）
+- Android APK 目前使用模板 debug 签名，正式商店分发需配置 release keystore。
+
+PyQt 桌面端在同一条 Release 工作流中由各平台 runner 用 PyInstaller 打包。
+
 ## CI
 
 `.github/workflows/ci.yml` 在 push/PR 上自动执行 `flutter analyze` +

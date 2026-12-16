@@ -1,9 +1,16 @@
 # Changelog
 
-## [Unreleased]
+## [0.0.3] - 2026-12-16
 
 ### Added
 - Local contact aliases in both clients (`<identity>.aliases.json`): set/clear from the peer picker (Flutter) or composer「备注」button (PyQt), shown in picker, destination selector and verified sender labels; sending still uses the full Peer ID.
+- Release pipeline now publishes Flutter desktop builds for Linux x64, macOS, and Windows x64.
+- Release pipeline now publishes PyQt desktop builds for Linux x64, macOS, and Windows x64.
+
+### Release notes
+- CLI archives: Linux amd64/arm64, macOS amd64/arm64, Windows amd64.
+- Android APKs use the project debug signing config; configure a release keystore before store distribution.
+- macOS desktop builds are ad-hoc signed (not notarized); Linux/Windows desktop builds are unsigned, so the OS may show a warning on first launch.
 
 ## [0.0.2] - 2026-12-16
 

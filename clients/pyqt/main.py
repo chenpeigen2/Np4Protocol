@@ -53,7 +53,7 @@ from PyQt6.QtWidgets import (
 from np4_aliases import ContactAliases, sanitize_alias
 from np4_controller import AUTOCONNECT, BOOTSTRAP_ENV, ChatController, validate_bootstrap
 
-APP_VERSION = "0.0.2"
+APP_VERSION = "0.0.3"
 
 # -- design tokens (mirror lib/app/theme.dart and the dashboard CSS) --------
 BG = "#080D18"

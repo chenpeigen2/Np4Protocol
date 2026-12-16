@@ -3,7 +3,7 @@ package main
 import "testing"
 
 func TestRootCommandExposesReleaseVersion(t *testing.T) {
-	if rootCmd.Version != "0.0.2" {
-		t.Fatalf("np4cli version = %q, want 0.0.2", rootCmd.Version)
+	if rootCmd.Version != "0.0.3" {
+		t.Fatalf("np4cli version = %q, want 0.0.3", rootCmd.Version)
 	}
 }

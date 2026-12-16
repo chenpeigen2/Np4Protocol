@@ -60,6 +60,25 @@ jobs:
           path: go/dist/np4-${{ github.ref_name }}-${{ matrix.goos }}-${{ matrix.goarch }}.${{ matrix.archive }}
           retention-days: 7
 
+  windows-native-dll:
+    name: Native bridge (Windows amd64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Install mingw-w64
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+      - name: Build np4bridge.dll
+        run: ./clients/flutter/tool/build_native.sh windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-native-dll
+          path: clients/flutter/native/windows/np4bridge.dll
+          retention-days: 7
+
   flutter-apk:
     name: Android release APK
     runs-on: ubuntu-latest
@@ -105,9 +124,242 @@ jobs:
           path: clients/flutter/build/app/outputs/flutter-apk/*-release.apk
           retention-days: 7
 
+  flutter-linux:
+    name: Flutter desktop (Linux x64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install Linux desktop deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
+            libglu1-mesa build-essential
+      - name: Build Linux bundle
+        run: |
+          set -euo pipefail
+          cd clients/flutter
+          ./tool/build_native.sh linux
+          flutter pub get
+          flutter build linux --release
+          cd ../..
+          VERSION="${GITHUB_REF_NAME#v}"
+          NAME="np4-v${VERSION}-linux-x64-flutter"
+          mkdir -p "dist/${NAME}"
+          cp -a clients/flutter/build/linux/x64/release/bundle/. "dist/${NAME}/"
+          cp README.md CHANGELOG.md "dist/${NAME}/"
+          tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flutter-linux
+          path: dist/np4-*-linux-x64-flutter.tar.gz
+          retention-days: 7
+
+  flutter-macos:
+    name: Flutter desktop (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Build macOS app
+        run: |
+          set -euo pipefail
+          cd clients/flutter
+          ./tool/build_native.sh macos
+          flutter pub get
+          flutter build macos --release
+          APP="build/macos/Build/Products/Release/np4_client.app"
+          mkdir -p "$APP/Contents/Frameworks"
+          cp native/macos/libnp4bridge.dylib "$APP/Contents/Frameworks/"
+          codesign --force --sign - "$APP/Contents/Frameworks/libnp4bridge.dylib"
+          codesign --force --deep --sign - \
+            --entitlements macos/Runner/Release.entitlements "$APP"
+          cd ../..
+          VERSION="${GITHUB_REF_NAME#v}"
+          ARCH="$(uname -m)"
+          NAME="np4-v${VERSION}-macos-${ARCH}-flutter"
+          mkdir -p "dist/${NAME}"
+          ditto "clients/flutter/${APP}" "dist/${NAME}/np4_client.app"
+          cp README.md CHANGELOG.md "dist/${NAME}/"
+          ditto -c -k --keepParent "dist/${NAME}" "dist/${NAME}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flutter-macos
+          path: dist/np4-*-macos-*-flutter.zip
+          retention-days: 7
+
+  flutter-windows:
+    name: Flutter desktop (Windows x64)
+    runs-on: windows-latest
+    needs: windows-native-dll
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-native-dll
+          path: clients/flutter/native/windows
+      - name: Build Windows bundle
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+          cd clients/flutter
+          flutter pub get
+          flutter build windows --release
+          cd ../..
+          $version = "$env:GITHUB_REF_NAME" -replace '^v',''
+          $name = "np4-v$version-windows-x64-flutter"
+          New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
+          Copy-Item -Recurse -Force "clients/flutter/build/windows/x64/runner/Release/*" "dist/$name/"
+          Copy-Item README.md,CHANGELOG.md "dist/$name/"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flutter-windows
+          path: dist/np4-*-windows-x64-flutter.zip
+          retention-days: 7
+
+  pyqt-linux:
+    name: PyQt desktop (Linux x64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Install Linux packaging deps
+        run: sudo apt-get update && sudo apt-get install -y libgl1 libegl1
+      - name: Build PyQt bundle
+        run: |
+          set -euo pipefail
+          (cd clients/flutter && ./tool/build_native.sh linux)
+          cd clients/pyqt
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -r requirements.txt pyinstaller
+          tool/package.sh windowed
+          cd ../..
+          VERSION="${GITHUB_REF_NAME#v}"
+          NAME="np4-v${VERSION}-linux-x64-pyqt"
+          mkdir -p "dist/${NAME}"
+          cp -a clients/pyqt/dist/np4chat "dist/${NAME}/np4chat"
+          cp README.md CHANGELOG.md "dist/${NAME}/"
+          tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pyqt-linux
+          path: dist/np4-*-linux-x64-pyqt.tar.gz
+          retention-days: 7
+
+  pyqt-macos:
+    name: PyQt desktop (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Build PyQt app
+        run: |
+          set -euo pipefail
+          (cd clients/flutter && ./tool/build_native.sh macos)
+          cd clients/pyqt
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -r requirements.txt pyinstaller
+          tool/package.sh windowed
+          codesign --force --deep --sign - dist/np4chat.app
+          cd ../..
+          VERSION="${GITHUB_REF_NAME#v}"
+          ARCH="$(uname -m)"
+          NAME="np4-v${VERSION}-macos-${ARCH}-pyqt"
+          mkdir -p "dist/${NAME}"
+          ditto "clients/pyqt/dist/np4chat.app" "dist/${NAME}/np4chat.app"
+          cp README.md CHANGELOG.md "dist/${NAME}/"
+          ditto -c -k --keepParent "dist/${NAME}" "dist/${NAME}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pyqt-macos
+          path: dist/np4-*-macos-*-pyqt.zip
+          retention-days: 7
+
+  pyqt-windows:
+    name: PyQt desktop (Windows x64)
+    runs-on: windows-latest
+    needs: windows-native-dll
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-native-dll
+          path: clients/flutter/native/windows
+      - name: Build PyQt bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd clients/pyqt
+          python -m venv .venv
+          .venv/Scripts/python.exe -m pip install --upgrade pip
+          .venv/Scripts/python.exe -m pip install -r requirements.txt pyinstaller
+          tool/package.sh windowed
+          cd ../..
+          VERSION="${GITHUB_REF_NAME#v}"
+          NAME="np4-v${VERSION}-windows-x64-pyqt"
+          mkdir -p "dist/${NAME}"
+          cp -a clients/pyqt/dist/np4chat/. "dist/${NAME}/"
+          cp README.md CHANGELOG.md "dist/${NAME}/"
+          python - <<PY
+          import pathlib, shutil
+          root = pathlib.Path("dist")
+          shutil.make_archive(str(root / "${NAME}"), "zip", root_dir=root, base_dir="${NAME}")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pyqt-windows
+          path: dist/np4-*-windows-x64-pyqt.zip
+          retention-days: 7
+
   publish:
     name: Publish GitHub Release
-    needs: [go-binaries, flutter-apk]
+    needs:
+      - go-binaries
+      - flutter-apk
+      - flutter-linux
+      - flutter-macos
+      - flutter-windows
+      - pyqt-linux
+      - pyqt-macos
+      - pyqt-windows
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
