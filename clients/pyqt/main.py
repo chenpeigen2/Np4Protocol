@@ -297,6 +297,14 @@ def _parse_ts_date(raw: str) -> date | None:
         return None
 
 
+def _short_peer(peer_id: str, max_chars: int = 14) -> str:
+    if len(peer_id) <= max_chars:
+        return peer_id
+    tail = 4 if max_chars >= 10 else 2
+    head = max(1, max_chars - tail - 1)
+    return f"{peer_id[:head]}…{peer_id[-tail:]}"
+
+
 def _date_divider_label(day: date, today: date | None = None) -> str:
     ref = today or date.today()
     if day == ref:
@@ -843,6 +851,9 @@ class ChatPage(QWidget):
         self.send_error.setText(message)
         self.send_error.setVisible(True)
         self._error_timer.start(5000)
+        # The footer grows on the next layout pass: keep the newest message
+        # visible above it.
+        QTimer.singleShot(0, self.messages.scrollToBottom)
 
     def _confirm_unknown_destination(self, dest: str) -> bool:
         box = QMessageBox(self)
@@ -850,7 +861,7 @@ class ChatPage(QWidget):
         box.setWindowTitle("可能无法送达")
         box.setText("对方不在当前在线列表中")
         box.setInformativeText(
-            f"{dest[:24]}… 可能已离线，或地址已过期。\n"
+            f"{_short_peer(dest, 24)} 可能已离线，或地址已过期。\n"
             "消息仍会进入匿名队列，但大概率丢失。仍要发送吗？"
         )
         cancel = box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
@@ -890,10 +901,24 @@ class ChatPage(QWidget):
             except OSError as e:
                 print(f"[np4] chat history clear failed: {e}", flush=True)
 
+    def _dest_peer_id(self) -> str:
+        text = self.dest.currentText().strip()
+        index = self.dest.currentIndex()
+        if 0 <= index < self.dest.count() and self.dest.itemText(index) == text:
+            data = self.dest.itemData(index)
+            if data:
+                return str(data)
+        index = self.dest.findText(text)
+        if index >= 0:
+            data = self.dest.itemData(index)
+            if data:
+                return str(data)
+        return text
+
     def _emit_send(self) -> None:
         if self._send_pending:
             return
-        dest = self.dest.currentText().strip()
+        dest = self._dest_peer_id()
         text = self.input.toPlainText().strip()
         if not dest or not text:
             return
@@ -913,7 +938,8 @@ class ChatPage(QWidget):
         self.dot.setStyleSheet(f"background: {color}; border-radius: 3px;")
 
     def _update_dest_hint(self, *_args) -> None:
-        dest = self.dest.currentText().strip()
+        dest = self._dest_peer_id()
+        self.dest.setToolTip(dest)
         if not dest:
             self.dest_hint.setText("选择在线联系人；也可以粘贴对方的 Peer ID")
             color = FAINT
@@ -926,14 +952,21 @@ class ChatPage(QWidget):
         self.dest_hint.setStyleSheet(f"color: {color}; font-size: 11.5px;")
 
     def set_peers(self, peers: list) -> None:
-        current = self.dest.currentText().strip()
+        current = self._dest_peer_id()
         self._contacts = [peer_id for peer_id, _addrs in peers]
         self.dest.blockSignals(True)
         self.dest.clear()
-        for peer_id in self._contacts:
-            self.dest.addItem(peer_id)
-        if current:
-            # Keep a manually typed or previously selected destination.
+        selected = -1
+        for index, peer_id in enumerate(self._contacts):
+            self.dest.addItem(_short_peer(peer_id, 28), peer_id)
+            self.dest.setItemData(
+                index, peer_id, Qt.ItemDataRole.ToolTipRole)
+            if peer_id == current:
+                selected = index
+        if selected >= 0:
+            self.dest.setCurrentIndex(selected)
+        elif current:
+            # Keep a manually typed destination.
             self.dest.setCurrentText(current)
         self.dest.blockSignals(False)
         self._update_dest_hint()
@@ -1048,7 +1081,7 @@ class ChatPage(QWidget):
         # message shows which contact sent it, an unverified one stays
         # anonymous and is badged so the reader treats it with suspicion.
         if verified:
-            origin = f"✓ 已验证 · {sender[:12]}…"
+            origin = f"✓ 已验证 · {_short_peer(sender, 14)}"
             color = ACCENT
         else:
             origin = "⚠ 未验证来源"

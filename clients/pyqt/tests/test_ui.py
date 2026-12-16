@@ -192,6 +192,31 @@ class ComposerBehaviorTest(unittest.TestCase):
         page.clear_input("first")
         self.assertEqual(page.input.toPlainText(), "second message")
 
+    def test_peers_show_short_id_but_send_full_id(self) -> None:
+        long_id = "12D3KooWPeerOneExampleAddress1234567890abcd"
+        page = main.ChatPage("peer-id")
+        page.set_peers([(long_id, [])])
+        page.dest.setCurrentIndex(0)
+        shown = page.dest.currentText()
+        self.assertNotEqual(shown, long_id)
+        self.assertIn("…", shown)
+        self.assertTrue(shown.endswith("abcd"))
+
+        sent: list[tuple[str, str]] = []
+        page.send_requested.connect(lambda dest, text: sent.append((dest, text)))
+        page.input.setPlainText("hi")
+        page._emit_send()
+        self.assertEqual(sent, [(long_id, "hi")])
+
+    def test_verified_sender_label_keeps_group_and_tail(self) -> None:
+        page = main.ChatPage("peer-id")
+        before = page.findChildren(QLabel)
+        page.add_incoming(
+            "12D3KooWPeerOneExampleAddress1234567890abcd", "hi", verified=True)
+        after = page.findChildren(QLabel)
+        added = [w.text() for w in after if w not in before]
+        self.assertTrue(any("…abcd" in text for text in added), added)
+
     def test_send_is_ignored_while_a_send_is_pending(self) -> None:
         page, sent = self._ready_page()
         page.input.setPlainText("one")

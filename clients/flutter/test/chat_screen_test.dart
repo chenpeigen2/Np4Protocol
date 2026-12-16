@@ -9,6 +9,9 @@ import 'package:np4_client/app/theme.dart';
 import 'package:np4_client/bridge/np4_bridge.dart';
 
 class _AckTransport implements Np4Transport {
+  _AckTransport({this.failSend = false});
+
+  final bool failSend;
   final eventsController = StreamController<Np4Incoming>.broadcast(sync: true);
 
   @override
@@ -30,6 +33,7 @@ class _AckTransport implements Np4Transport {
           ],
         };
       case 'send':
+        if (failSend) throw Np4BridgeException('网络不可达');
         return {'msg_id': 'msg-1'};
       default:
         return {};
@@ -114,6 +118,49 @@ void main() {
     expect(entries.single['delivered'], isTrue);
 
     // Dispose the screen so its periodic peer-refresh timer is cancelled.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
+  testWidgets('send failure is shown inline and clears when editing',
+      (tester) async {
+    final transport = _AckTransport(failSend: true);
+    final client = await tester.runAsync(() => Np4Client.connect(
+          const Np4Config(
+            identityPath: '/tmp/id',
+            bootstrap: '/ip4/127.0.0.1/tcp/4000/p2p/x',
+          ),
+          transport: transport,
+        ));
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildNp4Theme(),
+      home: ChatScreen(
+        client: client!,
+        bootstrap: '/ip4/127.0.0.1/tcp/4000/p2p/x',
+      ),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    await tester.tap(find.text('选择在线联系人'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('PEER_1'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'hello');
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+
+    expect(find.textContaining('发送失败：'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'hello');
+
+    await tester.enterText(find.byType(TextField), 'hello again');
+    await tester.pump();
+    expect(find.textContaining('发送失败：'), findsNothing);
+
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });

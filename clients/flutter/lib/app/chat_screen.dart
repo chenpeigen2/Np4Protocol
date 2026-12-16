@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../bridge/np4_bridge.dart';
 import 'chat_history.dart';
 import 'date_label.dart';
+import 'peer_label.dart';
 import 'theme.dart';
 
 class _ChatMessage {
@@ -32,12 +33,11 @@ class _ChatMessage {
   final String? msgId;
   bool delivered;
 
-  String get shortSender =>
-      sender.length > 12 ? '${sender.substring(0, 12)}…' : sender;
+  String get shortSender => shortPeerId(sender, max: 14);
 }
 
 String _shortPeer(String peerId, [int max = 16]) =>
-    peerId.length > max ? '${peerId.substring(0, max)}…' : peerId;
+    shortPeerId(peerId, max: max);
 
 /// Mix-routed chat. The peer appears as "anonymous" unless the sender-auth
 /// tag attributes them; our own messages are echoed locally. Delivery is
@@ -69,6 +69,7 @@ class _ChatScreenState extends State<ChatScreen> {
   StreamSubscription<Np4Incoming>? _sub;
   Timer? _peersTimer;
   bool _sending = false;
+  String? _sendError;
   // Chat history lives next to the identity file (same trust boundary,
   // same backup story) — see ChatHistory.
   ChatHistory? _history;
@@ -92,7 +93,10 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _onComposerChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {
+      if (_sendError != null) _sendError = null;
+    });
   }
 
   Future<void> _refreshPeers() async {
@@ -235,7 +239,10 @@ class _ChatScreenState extends State<ChatScreen> {
       );
       if (go != true) return;
     }
-    setState(() => _sending = true);
+    setState(() {
+      _sending = true;
+      _sendError = null;
+    });
     try {
       final msgId = await widget.client.send(dest, text);
       unawaited(HapticFeedback.mediumImpact());
@@ -252,7 +259,10 @@ class _ChatScreenState extends State<ChatScreen> {
       _inputCtrl.clear();
       _scrollToBottom();
     } catch (e) {
-      _toast('发送失败：$e');
+      if (mounted) {
+        setState(() => _sendError = '发送失败：$e');
+        _scrollToBottom();
+      }
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -818,6 +828,31 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
           ),
+          if (_sendError != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(3, 0, 3, 9),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 1),
+                    child: Icon(Icons.error_outline_rounded,
+                        size: 14, color: Np4Colors.danger),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _sendError!,
+                      style: const TextStyle(
+                        color: Np4Colors.danger,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Container(
             decoration: BoxDecoration(
               color: Np4Colors.surfaceHigh,
