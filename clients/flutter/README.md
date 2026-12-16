@@ -93,3 +93,4 @@ flutter build apk --release --split-per-abi
 - 对方离线 / 未发布 key / relay 不足（hops > 在线 relay 数）都会硬失败并弹出错误。
 - 身份文件存在 app support 目录（`np4_identity`）；卸载清数据 = 身份更换 = 对方需要重新填你的 Peer ID。
 - **聊天记录持久化**：会话消息存 `<identity>.chatlog`（JSONL，最近 500 条，明文——能读身份文件的人本就能读聊天记录），重启自动恢复；跨天消息显示日期分隔，消息文本可选中复制，右上角菜单可在确认后清空聊天记录。
+- **联系人备注**：在线联系人选择器右侧铅笔按钮可设置本地别名（`<identity>.aliases.json`，仅本机显示，发送仍使用完整 Peer ID）。

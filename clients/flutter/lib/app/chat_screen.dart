@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../bridge/np4_bridge.dart';
 import 'chat_history.dart';
+import 'contact_aliases.dart';
 import 'date_label.dart';
 import 'peer_label.dart';
 import 'theme.dart';
@@ -48,12 +49,15 @@ class ChatScreen extends StatefulWidget {
     required this.client,
     required this.bootstrap,
     this.historyPath = '',
+    this.aliasesPath = '',
   });
 
   final Np4Client client;
   final String bootstrap;
   // <identity>.chatlog when provided; empty disables persistence (tests).
   final String historyPath;
+  // <identity>.aliases.json when provided; empty disables persistence.
+  final String aliasesPath;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -73,6 +77,8 @@ class _ChatScreenState extends State<ChatScreen> {
   // Chat history lives next to the identity file (same trust boundary,
   // same backup story) — see ChatHistory.
   ChatHistory? _history;
+  ContactAliases? _aliasStore;
+  Map<String, String> _aliases = {};
 
   @override
   void initState() {
@@ -85,6 +91,10 @@ class _ChatScreenState extends State<ChatScreen> {
     if (widget.historyPath.isNotEmpty) {
       _history = ChatHistory(widget.historyPath);
       _loadHistory();
+    }
+    if (widget.aliasesPath.isNotEmpty) {
+      _aliasStore = ContactAliases(widget.aliasesPath);
+      _aliases = _aliasStore!.load();
     }
     _refreshPeers();
     // Peer liveness: discovery records churn as nodes join and leave.
@@ -293,6 +303,63 @@ class _ChatScreenState extends State<ChatScreen> {
       ? '无在线中继 · 发送会失败'
       : '联系人 ${_peers.length} · 中继 $_relayCount';
 
+  String _aliasFor(String peerId) => _aliases[peerId] ?? '';
+
+  String _labelForPeer(String peerId, {int max = 14}) =>
+      _aliasFor(peerId).isNotEmpty
+          ? _aliasFor(peerId)
+          : shortPeerId(peerId, max: max);
+
+  String _destLabel(String peerId) {
+    final alias = _aliasFor(peerId);
+    if (alias.isNotEmpty) {
+      return '$alias · ${shortPeerId(peerId, max: 12)}';
+    }
+    return shortPeerId(peerId, max: 28);
+  }
+
+  void _setAlias(String peerId, String alias) {
+    final clean = ContactAliases.sanitize(alias);
+    setState(() {
+      if (clean.isEmpty) {
+        _aliases.remove(peerId);
+      } else {
+        _aliases[peerId] = clean;
+      }
+    });
+    _aliasStore?.save(_aliases);
+  }
+
+  Future<void> _editAlias(String peerId) async {
+    final ctrl = TextEditingController(text: _aliasFor(peerId));
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('联系人备注'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLength: ContactAliases.maxLength,
+          decoration: const InputDecoration(
+            hintText: '例如：家人 / 项目群（留空清除）',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(ctrl.text),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (result != null && mounted) _setAlias(peerId, result);
+  }
+
   String get _destHint {
     final dest = _destCtrl.text.trim();
     if (dest.isEmpty) return '选择在线联系人；也可以粘贴对方的 Peer ID';
@@ -394,6 +461,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         const Divider(height: 1, color: Np4Colors.border),
                     itemBuilder: (ctx, i) {
                       final p = _peers[i];
+                      final alias = _aliasFor(p.peerId);
                       return InkWell(
                         borderRadius: BorderRadius.circular(12),
                         onTap: () {
@@ -425,7 +493,9 @@ class _ChatScreenState extends State<ChatScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      _shortPeer(p.peerId),
+                                      alias.isNotEmpty
+                                          ? alias
+                                          : _shortPeer(p.peerId),
                                       style: const TextStyle(
                                         color: Np4Colors.textPrimary,
                                         fontSize: 13.5,
@@ -433,14 +503,25 @@ class _ChatScreenState extends State<ChatScreen> {
                                       ),
                                     ),
                                     const SizedBox(height: 2),
-                                    const Text(
-                                      '在线 · 可发送',
-                                      style: TextStyle(
+                                    Text(
+                                      alias.isNotEmpty
+                                          ? '${_shortPeer(p.peerId, 20)} · 在线'
+                                          : '在线 · 可发送',
+                                      style: const TextStyle(
                                           color: Np4Colors.textFaint,
                                           fontSize: 11.5),
                                     ),
                                   ],
                                 ),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.edit_outlined, size: 18),
+                                color: Np4Colors.textMuted,
+                                tooltip: '设置备注',
+                                onPressed: () {
+                                  Navigator.of(sheetCtx).pop();
+                                  _editAlias(p.peerId);
+                                },
                               ),
                               const Icon(Icons.chevron_right_rounded,
                                   size: 20, color: Np4Colors.textFaint),
@@ -625,7 +706,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   const SizedBox(width: 4),
                   Flexible(
                     child: Text(
-                      m.verified ? '已验证 · ${m.shortSender}' : '未验证来源',
+                      m.verified ? '已验证 · ${_labelForPeer(m.sender)}' : '未验证来源',
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 11,
@@ -783,7 +864,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            dest.isEmpty ? '选择在线联系人' : _shortPeer(dest, 28),
+                            dest.isEmpty ? '选择在线联系人' : _destLabel(dest),
                             style: TextStyle(
                               fontSize: 13,
                               color: dest.isEmpty

@@ -106,6 +106,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
           client: client,
           bootstrap: bootstrap,
           historyPath: '$identityPath.chatlog',
+          aliasesPath: '$identityPath.aliases.json',
         ),
       ));
     } catch (e) {

@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Local contact aliases in both clients (`<identity>.aliases.json`): set/clear from the peer picker (Flutter) or composer「备注」button (PyQt), shown in picker, destination selector and verified sender labels; sending still uses the full Peer ID.
+
 ## [0.0.2] - 2026-12-16
 
 首个公开发布版本。

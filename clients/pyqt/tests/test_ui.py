@@ -208,6 +208,35 @@ class ComposerBehaviorTest(unittest.TestCase):
         page._emit_send()
         self.assertEqual(sent, [(long_id, "hi")])
 
+    def test_alias_persists_and_labels_picker_and_sender(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        alias_path = Path(tmp.name) / "identity.aliases.json"
+        long_id = "12D3KooWPeerOneExampleAddress1234567890abcd"
+
+        page = main.ChatPage("peer-id", aliases_path=alias_path)
+        page.set_peers([(long_id, [])])
+        page.set_alias(long_id, "  Alice   Home ")
+        page.dest.setCurrentIndex(0)
+        self.assertIn("Alice Home", page.dest.currentText())
+        self.assertIn("abcd", page.dest.currentText())
+        stored = json.loads(alias_path.read_text(encoding="utf-8"))
+        self.assertEqual(stored, {long_id: "Alice Home"})
+
+        before = page.findChildren(QLabel)
+        page.add_incoming(long_id, "hi", verified=True)
+        added = [w.text() for w in page.findChildren(QLabel) if w not in before]
+        self.assertTrue(any("Alice Home" in text for text in added), added)
+
+        restored = main.ChatPage("peer-id", aliases_path=alias_path)
+        restored.set_peers([(long_id, [])])
+        restored.dest.setCurrentIndex(0)
+        self.assertIn("Alice Home", restored.dest.currentText())
+
+        restored.set_alias(long_id, "")
+        self.assertEqual(
+            json.loads(alias_path.read_text(encoding="utf-8")), {})
+
     def test_verified_sender_label_keeps_group_and_tail(self) -> None:
         page = main.ChatPage("peer-id")
         before = page.findChildren(QLabel)

@@ -43,7 +43,8 @@ NP4_BOOTSTRAP=/ip4/1.2.3.4/tcp/4000/p2p/12D3KooW... NP4_AUTOCONNECT=1 python mai
 | `np4_bridge.py` | ctypes 绑定：四符号、JSON envelope、错误翻译、库查找 |
 | `np4_worker.py` | `QThread` 工作者：所有原生调用在此线程（UI 永不阻塞），25ms 轮询事件 → Qt 信号 |
 | `main.py` | 连接页 + 聊天页 UI（暗色设计系统 QSS、空状态、联系人提示、身份复制、真聊天气泡） |
-| `tests/` | 无头 UI 行为测试（历史恢复/回执/校验/输入保持） |
+| `np4_aliases.py` | 本地联系人备注（`<identity>.aliases.json`，仅显示用途，发送仍用完整 Peer ID） |
+| `tests/` | 无头 UI 行为测试（历史恢复/回执/校验/输入保持/联系人备注） |
 
 匿名语义与协议一致：`send` 走 mix 且硬失败，无静默直连回退；
 发出后显示 **已进入匿名队列**，收到对方的验证回执后翻转为 **已送达 ✓✓**。
@@ -67,6 +68,8 @@ QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
 | `NP4_SCREENSHOT=<path>` | 启动后自动截窗保存（`NP4_SCREENSHOT_DELAY_MS` 控制延时），无需屏幕录制权限 |
 
 ## 聊天记录持久化
+
+联系人备注保存在身份文件旁（`<identity>.aliases.json`，最多 500 条、单条截断 32 字符，仅本机可见）；聊天页「备注」按钮可设置或留空清除，重新选择/收到已验证消息时显示别名。
 
 会话消息保存在身份文件旁（`<identity>.chatlog`，JSONL，保留最近 500 条），
 重启后自动恢复显示；跨天消息显示日期分隔。**明文存储**：能读到身份文件的人

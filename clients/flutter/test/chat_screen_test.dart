@@ -165,6 +165,45 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets('contact alias labels the picker and selected destination',
+      (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('np4-chat-alias-');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final aliasPath = '${tmp.path}/id.aliases.json';
+    File(aliasPath).writeAsStringSync('{"PEER_1":"Alice"}');
+    final transport = _AckTransport();
+    final client = await tester.runAsync(() => Np4Client.connect(
+          const Np4Config(
+            identityPath: '/tmp/id',
+            bootstrap: '/ip4/127.0.0.1/tcp/4000/p2p/x',
+          ),
+          transport: transport,
+        ));
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildNp4Theme(),
+      home: ChatScreen(
+        client: client!,
+        bootstrap: '/ip4/127.0.0.1/tcp/4000/p2p/x',
+        aliasesPath: aliasPath,
+      ),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    await tester.tap(find.text('选择在线联系人'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alice'), findsOneWidget);
+    await tester.tap(find.text('Alice'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Alice'), findsWidgets);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
   testWidgets('clear history menu asks for confirmation then empties chat',
       (tester) async {
     final tmp = Directory.systemTemp.createTempSync('np4-chat-clear-');

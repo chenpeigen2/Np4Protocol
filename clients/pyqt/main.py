@@ -36,6 +36,7 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -49,6 +50,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from np4_aliases import ContactAliases, sanitize_alias
 from np4_controller import AUTOCONNECT, BOOTSTRAP_ENV, ChatController, validate_bootstrap
 
 APP_VERSION = "0.0.2"
@@ -655,11 +657,19 @@ class ChatPage(QWidget):
 
     HISTORY_LIMIT = 500  # keep the most recent messages on disk
 
-    def __init__(self, peer_id: str, history_path: Path | None = None) -> None:
+    def __init__(
+        self,
+        peer_id: str,
+        history_path: Path | None = None,
+        aliases_path: Path | None = None,
+    ) -> None:
         super().__init__()
         self.setObjectName("page")
         self._peer_id = peer_id
         self._contacts: list[str] = []
+        self._alias_store = (
+            ContactAliases(aliases_path) if aliases_path is not None else None)
+        self._aliases = self._alias_store.load() if self._alias_store else {}
         # Chat history lives next to the identity file (same trust boundary,
         # same backup story). Plaintext by design: anyone with filesystem
         # access to the identity already owns this identity's messages.
@@ -758,6 +768,12 @@ class ChatPage(QWidget):
         refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         refresh_btn.clicked.connect(self.refresh_requested)
         dest_row.addWidget(refresh_btn)
+        alias_btn = QPushButton("备注")
+        alias_btn.setObjectName("ghost")
+        alias_btn.setToolTip("给当前联系人设置本地备注（仅本机保存）")
+        alias_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        alias_btn.clicked.connect(self._edit_alias)
+        dest_row.addWidget(alias_btn)
         footer_layout.addLayout(dest_row)
 
         self.dest_hint = QLabel("")
@@ -903,6 +919,42 @@ class ChatPage(QWidget):
             except OSError as e:
                 print(f"[np4] chat history clear failed: {e}", flush=True)
 
+    def _alias_for(self, peer_id: str) -> str:
+        return self._aliases.get(peer_id, "")
+
+    def _label_for_peer(self, peer_id: str, max_chars: int = 14) -> str:
+        return self._alias_for(peer_id) or _short_peer(peer_id, max_chars)
+
+    def _peer_display(self, peer_id: str) -> str:
+        alias = self._alias_for(peer_id)
+        if alias:
+            return f"{alias} · {_short_peer(peer_id, 16)}"
+        return _short_peer(peer_id, 28)
+
+    def set_alias(self, peer_id: str, alias: str) -> None:
+        clean = sanitize_alias(alias)
+        if clean:
+            self._aliases[peer_id] = clean
+        else:
+            self._aliases.pop(peer_id, None)
+        if self._alias_store is not None:
+            self._alias_store.save(self._aliases)
+        self._populate_dest_items()
+
+    def _edit_alias(self) -> None:
+        dest = self._dest_peer_id()
+        if not dest:
+            return
+        text, ok = QInputDialog.getText(
+            self,
+            "联系人备注",
+            f"给 {_short_peer(dest, 24)} 设置备注（留空清除）：",
+            QLineEdit.EchoMode.Normal,
+            self._alias_for(dest),
+        )
+        if ok:
+            self.set_alias(dest, text)
+
     def _dest_peer_id(self) -> str:
         text = self.dest.currentText().strip()
         index = self.dest.currentIndex()
@@ -953,14 +1005,13 @@ class ChatPage(QWidget):
             color = WARN
         self.dest_hint.setStyleSheet(f"color: {color}; font-size: 11.5px;")
 
-    def set_peers(self, peers: list) -> None:
+    def _populate_dest_items(self) -> None:
         current = self._dest_peer_id()
-        self._contacts = [peer_id for peer_id, _addrs in peers]
         self.dest.blockSignals(True)
         self.dest.clear()
         selected = -1
         for index, peer_id in enumerate(self._contacts):
-            self.dest.addItem(_short_peer(peer_id, 28), peer_id)
+            self.dest.addItem(self._peer_display(peer_id), peer_id)
             self.dest.setItemData(
                 index, peer_id, Qt.ItemDataRole.ToolTipRole)
             if peer_id == current:
@@ -972,6 +1023,10 @@ class ChatPage(QWidget):
             self.dest.setCurrentText(current)
         self.dest.blockSignals(False)
         self._update_dest_hint()
+
+    def set_peers(self, peers: list) -> None:
+        self._contacts = [peer_id for peer_id, _addrs in peers]
+        self._populate_dest_items()
 
     def _show_messages(self) -> None:
         self.message_stack.setCurrentWidget(self.messages)
@@ -1083,7 +1138,7 @@ class ChatPage(QWidget):
         # message shows which contact sent it, an unverified one stays
         # anonymous and is badged so the reader treats it with suspicion.
         if verified:
-            origin = f"✓ 已验证 · {_short_peer(sender, 14)}"
+            origin = f"✓ 已验证 · {self._label_for_peer(sender, 14)}"
             color = ACCENT
         else:
             origin = "⚠ 未验证来源"
@@ -1186,6 +1241,7 @@ class MainWindow(QMainWindow):
         self._chat = ChatPage(
             node["peer_id"],
             history_path=identity.parent / (identity.name + ".chatlog"),
+            aliases_path=identity.parent / (identity.name + ".aliases.json"),
         )
         # UI → controller (chat actions)
         self._chat.send_requested.connect(self.controller.send)
