@@ -80,6 +80,7 @@ void main() {
     ));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('联系人 1 · 中继 1'), findsOneWidget);
 
     await tester.tap(find.text('选择在线联系人'));
     await tester.pumpAndSettle();
@@ -113,6 +114,57 @@ void main() {
     expect(entries.single['delivered'], isTrue);
 
     // Dispose the screen so its periodic peer-refresh timer is cancelled.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
+  testWidgets('history renders date dividers between different days',
+      (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('np4-chat-dates-');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final historyPath = '${tmp.path}/id.chatlog';
+    final history = ChatHistory(historyPath);
+    history.append({
+      'mine': false,
+      'sender': 'anonymous',
+      'verified': false,
+      'content': 'first day',
+      'ts': '2019-01-02T10:15:00.000',
+    });
+    history.append({
+      'mine': false,
+      'sender': 'anonymous',
+      'verified': false,
+      'content': 'second day',
+      'ts': '2019-01-03T11:30:00.000',
+    });
+    final transport = _AckTransport();
+    final client = await tester.runAsync(() => Np4Client.connect(
+          const Np4Config(
+            identityPath: '/tmp/id',
+            bootstrap: '/ip4/127.0.0.1/tcp/4000/p2p/x',
+          ),
+          transport: transport,
+        ));
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildNp4Theme(),
+      home: ChatScreen(
+        client: client!,
+        bootstrap: '/ip4/127.0.0.1/tcp/4000/p2p/x',
+        historyPath: historyPath,
+      ),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.text('2019年1月2日'), findsOneWidget);
+    expect(find.text('2019年1月3日'), findsOneWidget);
+    expect(find.text('10:15'), findsOneWidget);
+    expect(find.text('11:30'), findsOneWidget);
+
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });

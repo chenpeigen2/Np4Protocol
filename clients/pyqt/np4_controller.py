@@ -50,9 +50,6 @@ class ChatController(QObject):
     ack_received = pyqtSignal(str)  # msg_id of a delivered message
     peers_updated = pyqtSignal(list)  # [(peer_id, addrs)]
     send_completed = pyqtSignal(str, str, str)  # text, error ('' = success), msg_id
-    # The destination is not in the current online list: delivery is
-    # best-effort and this message will most likely be lost. UI should warn.
-    delivery_risk = pyqtSignal(str)  # dest
     connect_failed = pyqtSignal(str)
 
     def __init__(self, parent=None) -> None:
@@ -60,7 +57,6 @@ class ChatController(QObject):
         self._worker: BridgeWorker | None = None
         self._selftest_sent = False
         self._selftest_lock = threading.Lock()
-        self._contacts: list[str] = []  # online, deduped, relay-free
         self._lock: QLockFile | None = None
 
     # -- lifecycle -----------------------------------------------------------
@@ -106,10 +102,6 @@ class ChatController(QObject):
         if self._worker is None:
             self.send_completed.emit(text, "尚未连接")
             return
-        if dest not in self._contacts:
-            # Silent-loss territory: the mix accepts the packet, but a dead
-            # or stale destination cannot be dialed — say so up front.
-            self.delivery_risk.emit(dest)
         self._worker.send(dest, text)
 
     def refresh_peers(self) -> None:
@@ -138,14 +130,15 @@ class ChatController(QObject):
                 continue
             seen.add(pid)
             contacts.append((pid, addrs))
-        self._contacts = [pid for pid, _ in contacts]
         self.peers_updated.emit(contacts)
         # Make relay liveness visible in the banner: a zero-relay network
         # means every send will fail, and the user should know before typing.
         if relays == 0:
-            self.state_changed.emit(f"⚠ 网络中没有在线 relay——发送会失败（{len(contacts)} 个联系人）")
+            self.state_changed.emit(
+                f"⚠ 网络中没有在线中继——发送会失败（{len(contacts)} 个联系人）")
         else:
-            self.state_changed.emit(f"在线（联系人 {len(contacts)} · relay {relays}）")
+            self.state_changed.emit(
+                f"在线（联系人 {len(contacts)} · 中继 {relays}）")
         self._maybe_selftest(contacts)
 
     def _on_send_done(self, dest: str, text: str, error: str, msg_id: str) -> None:

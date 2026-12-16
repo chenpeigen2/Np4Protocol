@@ -10,6 +10,7 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -66,6 +67,42 @@ class ChatHistoryUiTest(unittest.TestCase):
         self.assertEqual(len(labels), 1)
         self.assertIn(main.WARN, labels[0].styleSheet())
 
+    def test_history_renders_date_dividers_and_compact_times(self) -> None:
+        path = self._write_history([
+            {
+                "mine": False,
+                "content": "第一天",
+                "origin": "✓ 已验证 · peer…",
+                "ts": "2019-01-02T10:15:00",
+                "verified": True,
+            },
+            {
+                "mine": True,
+                "content": "第二天",
+                "origin": "我 · 已进入匿名队列",
+                "ts": "2019-01-03T11:30:00",
+                "msg_id": "m2",
+                "delivered": True,
+            },
+        ])
+        page = main.ChatPage("peer-id", history_path=path)
+        texts = [w.text() for w in page.findChildren(QLabel)]
+        self.assertIn("2019年1月2日", texts)
+        self.assertIn("2019年1月3日", texts)
+        self.assertIn("10:15", texts)
+        self.assertIn("11:30", texts)
+        self.assertNotIn("2019-01-02T10:15:00", texts)
+
+    def test_new_messages_persist_full_iso_timestamp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "identity.chatlog"
+        page = main.ChatPage("peer-id", history_path=path)
+        page.add_outgoing("hello", msg_id="m1")
+        entry = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+        parsed = datetime.fromisoformat(entry["ts"])
+        self.assertEqual(parsed.date(), datetime.now().date())
+
     def test_history_restores_outgoing_tracking_for_late_ack(self) -> None:
         path = self._write_history([
             {
@@ -84,6 +121,14 @@ class ChatHistoryUiTest(unittest.TestCase):
 
 
 class ComposerBehaviorTest(unittest.TestCase):
+    def _ready_page(self) -> tuple[main.ChatPage, list[tuple[str, str]]]:
+        page = main.ChatPage("peer-id")
+        page.set_peers([("peer-a", [])])
+        page.dest.setCurrentText("peer-a")
+        sent: list[tuple[str, str]] = []
+        page.send_requested.connect(lambda dest, text: sent.append((dest, text)))
+        return page, sent
+
     def test_send_completion_only_clears_the_text_that_was_sent(self) -> None:
         page = main.ChatPage("peer-id")
         page.input.setPlainText("first")
@@ -94,6 +139,59 @@ class ComposerBehaviorTest(unittest.TestCase):
         # A stale completion must not wipe text typed while send was in flight.
         page.clear_input("first")
         self.assertEqual(page.input.toPlainText(), "second message")
+
+    def test_send_is_ignored_while_a_send_is_pending(self) -> None:
+        page, sent = self._ready_page()
+        page.input.setPlainText("one")
+        page._emit_send()
+        self.assertEqual(sent, [("peer-a", "one")])
+
+        page.input.setPlainText("one again")
+        page._emit_send()
+        self.assertEqual(sent, [("peer-a", "one")])
+
+        page.add_outgoing("one", msg_id="m1")
+        page.input.setPlainText("two")
+        page._emit_send()
+        self.assertEqual(len(sent), 2)
+
+    def test_send_error_is_inline_and_reenables_sending(self) -> None:
+        page, sent = self._ready_page()
+        page.input.setPlainText("one")
+        page._emit_send()
+        page.show_send_error("网络不可达")
+        self.assertEqual(page.send_error.text(), "网络不可达")
+        self.assertFalse(page.send_error.isHidden())
+
+        page.input.setPlainText("two")
+        page._emit_send()
+        self.assertEqual(len(sent), 2)
+
+    def test_unknown_destination_requires_confirmation(self) -> None:
+        page = main.ChatPage("peer-id")
+        page.set_peers([("known", [])])
+        page.dest.setCurrentText("unknown")
+        page.input.setPlainText("hi")
+        sent: list[tuple[str, str]] = []
+        page.send_requested.connect(lambda dest, text: sent.append((dest, text)))
+
+        page._confirm_unknown_destination = lambda _dest: False
+        page._emit_send()
+        self.assertEqual(sent, [])
+
+        page._confirm_unknown_destination = lambda _dest: True
+        page._emit_send()
+        self.assertEqual(sent, [("unknown", "hi")])
+
+
+class MainWindowIntegrationTest(unittest.TestCase):
+    def test_send_failure_is_reported_inline_without_modal(self) -> None:
+        window = main.MainWindow()
+        self.addCleanup(window.close)
+        window._chat = main.ChatPage("peer-id")
+        window._on_send_completed("hello", "网络不可达", "")
+        self.assertEqual(window._chat.send_error.text(), "网络不可达")
+        self.assertFalse(window._chat.send_error.isHidden())
 
 
 class ConnectValidationTest(unittest.TestCase):

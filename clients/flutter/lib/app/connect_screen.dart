@@ -333,7 +333,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
               const SizedBox(width: 12),
               const Expanded(
                 child: Text(
-                  '单服务器保持 1；多 relay 可选 2–3',
+                  '单服务器保持 1；多中继可选 2–3',
                   style: TextStyle(color: Np4Colors.textFaint, fontSize: 11.5),
                 ),
               ),

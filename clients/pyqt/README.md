@@ -53,7 +53,8 @@ cd clients/pyqt
 QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
 ```
 
-覆盖：重启后送达/验证状态恢复、迟到 ACK 关联、发送期间继续输入不被清空、
+覆盖：重启后送达/验证状态恢复、迟到 ACK 关联、跨天日期分隔与完整时间持久化、
+发送中防重复/行内错误/未知目的地确认、发送期间继续输入不被清空、
 非法 bootstrap / 跳数在发起原生连接前被拒绝。
 
 ## 调试与验收钩子

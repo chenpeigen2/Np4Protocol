@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from PyQt6.QtCore import (
@@ -75,6 +75,8 @@ QLabel#hint {{ color: {FAINT}; font-size: 11.5px; }}
 QLabel#trust {{ color: {MUTED}; font-size: 11.5px; }}
 QLabel#origin {{ font-size: 11px; font-weight: 600; }}
 QLabel#ts {{ color: {FAINT}; font-size: 10px; }}
+QLabel#dateDivider {{ color: {FAINT}; font-size: 10.5px; font-weight: 600; }}
+QFrame#dateLine {{ background: {BORDER}; border: none; }}
 QLabel#fieldLabel {{ color: {MUTED}; font-size: 12px; font-weight: 600; }}
 QLabel#sectionTitle {{ color: {TEXT}; font-size: 15px; font-weight: 600; }}
 QLabel#headerTitle {{ color: {TEXT}; font-size: 14px; font-weight: 600; }}
@@ -151,7 +153,9 @@ QPushButton {{
     font-weight: 500;
 }}
 QPushButton:hover {{ color: {ACCENT}; border-color: rgba(52,211,153,.45); }}
+QPushButton:focus {{ border: 1px solid {ACCENT}; }}
 QPushButton:disabled {{ color: {FAINT}; }}
+QPushButton#primary:focus {{ border: 2px solid #A7F3D0; }}
 QPushButton#ghost {{
     background: transparent;
     border: 1px solid {BORDER};
@@ -269,6 +273,40 @@ def _stamp() -> str:
     return datetime.now().strftime("%H:%M")
 
 
+def _now_iso() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _display_time(raw: str) -> str:
+    """Accepts new ISO timestamps and legacy HH:MM strings."""
+    if not raw:
+        return _stamp()
+    try:
+        return datetime.fromisoformat(raw).strftime("%H:%M")
+    except ValueError:
+        return raw
+
+
+def _parse_ts_date(raw: str) -> date | None:
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw).date()
+    except ValueError:
+        return None
+
+
+def _date_divider_label(day: date, today: date | None = None) -> str:
+    ref = today or date.today()
+    if day == ref:
+        return "今天"
+    if day == ref - timedelta(days=1):
+        return "昨天"
+    if day.year == ref.year:
+        return f"{day.month}月{day.day}日"
+    return f"{day.year}年{day.month}月{day.day}日"
+
+
 class ConnectPage(QWidget):
     connect_requested = pyqtSignal(str, int)  # bootstrap multiaddr, hops
 
@@ -373,7 +411,7 @@ class ConnectPage(QWidget):
         self.hops.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hops.setToolTip("1–25；单服务器部署保持 1")
         hops_row.addWidget(self.hops)
-        hops_hint = QLabel("单服务器保持 1；多 relay 可选 2–3")
+        hops_hint = QLabel("单服务器保持 1；多中继可选 2–3")
         hops_hint.setObjectName("hint")
         hops_hint.setWordWrap(True)
         hops_row.addWidget(hops_hint, 1)
@@ -496,7 +534,7 @@ class Bubble(QFrame):
             footer.setSpacing(8)
             footer.addWidget(self._origin_label)
             footer.addStretch(1)
-            ts_label = QLabel(ts or _stamp())
+            ts_label = QLabel(_display_time(ts) if ts else _stamp())
             ts_label.setObjectName("ts")
             footer.addWidget(ts_label)
             v.addLayout(footer)
@@ -506,7 +544,7 @@ class Bubble(QFrame):
                 f"color: {origin_color}; font-size: 11px; font-weight: 600;")
             v.addWidget(self._origin_label)
             v.addWidget(content)
-            ts_label = QLabel(ts or _stamp())
+            ts_label = QLabel(_display_time(ts) if ts else _stamp())
             ts_label.setObjectName("ts")
             ts_label.setAlignment(Qt.AlignmentFlag.AlignRight)
             v.addWidget(ts_label)
@@ -537,6 +575,27 @@ class MessageRow(QWidget):
         else:
             h.addWidget(bubble, 0, Qt.AlignmentFlag.AlignBottom)
             h.addStretch(1)
+
+
+class _DateDivider(QWidget):
+    """Centered day marker with thin rules on both sides."""
+
+    def __init__(self, label: str) -> None:
+        super().__init__()
+        h = QHBoxLayout(self)
+        h.setContentsMargins(8, 8, 8, 4)
+        h.setSpacing(10)
+        left = QFrame()
+        left.setObjectName("dateLine")
+        left.setFixedHeight(1)
+        h.addWidget(left, 1)
+        text = QLabel(label)
+        text.setObjectName("dateDivider")
+        h.addWidget(text)
+        right = QFrame()
+        right.setObjectName("dateLine")
+        right.setFixedHeight(1)
+        h.addWidget(right, 1)
 
 
 def _history_row(
@@ -584,6 +643,8 @@ class ChatPage(QWidget):
         self._history_path = history_path
         # msg_id → outgoing bubble, for delivery receipts.
         self._tracked: dict[str, Bubble] = {}
+        self._send_pending = False
+        self._last_date: date | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 14)
         layout.setSpacing(12)
@@ -607,9 +668,11 @@ class ChatPage(QWidget):
         heading.addWidget(title)
         status_row = QHBoxLayout()
         status_row.setSpacing(6)
-        self.dot = QLabel("●")
-        self.dot.setStyleSheet(f"color: {MUTED}; font-size: 9px;")
-        status_row.addWidget(self.dot)
+        self.dot = QLabel()
+        self.dot.setFixedSize(7, 7)
+        self.dot.setStyleSheet(
+            f"background: {MUTED}; border-radius: 3px;")
+        status_row.addWidget(self.dot, 0, Qt.AlignmentFlag.AlignVCenter)
         self.state = QLabel("连接中…")
         self.state.setObjectName("statusLine")
         status_row.addWidget(self.state)
@@ -668,6 +731,17 @@ class ChatPage(QWidget):
         self.dest_hint.setWordWrap(True)
         footer_layout.addWidget(self.dest_hint)
 
+        self.send_error = QLabel("")
+        self.send_error.setStyleSheet(
+            f"color: {DANGER}; font-size: 11.5px; font-weight: 500;")
+        self.send_error.setWordWrap(True)
+        self.send_error.setVisible(False)
+        footer_layout.addWidget(self.send_error)
+        self._error_timer = QTimer(self)
+        self._error_timer.setSingleShot(True)
+        self._error_timer.timeout.connect(
+            lambda: self.send_error.setVisible(False))
+
         input_row = QHBoxLayout()
         input_row.setSpacing(8)
         self.input = SendTextEdit()
@@ -677,7 +751,7 @@ class ChatPage(QWidget):
         input_row.addWidget(self.input, 1)
         self.send_btn = QPushButton("发送")
         self.send_btn.setObjectName("send")
-        self.send_btn.setFixedSize(72, 58)
+        self.send_btn.setFixedSize(88, 58)
         self.send_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.send_btn.clicked.connect(self._emit_send)
         input_row.addWidget(self.send_btn)
@@ -716,7 +790,7 @@ class ChatPage(QWidget):
         title.setStyleSheet(f"color: {TEXT}; font-size: 16px; font-weight: 600;")
         v.addWidget(title)
         v.addSpacing(6)
-        body = QLabel("从下方选择在线联系人，消息经 mix 网络送达。\n对方的身份只在验证标签通过后显示。")
+        body = QLabel("从下方选择在线联系人，消息经混洗网络送达。\n对方的身份只在验证标签通过后显示。")
         body.setObjectName("hint")
         body.setAlignment(Qt.AlignmentFlag.AlignCenter)
         body.setWordWrap(True)
@@ -729,21 +803,58 @@ class ChatPage(QWidget):
         self._copy_btn.setText("已复制")
         QTimer.singleShot(1500, lambda: self._copy_btn.setText("复制我的 ID"))
 
+    def _set_send_pending(self, pending: bool) -> None:
+        self._send_pending = pending
+        self.send_btn.setEnabled(not pending)
+        self.send_btn.setText("发送中" if pending else "发送")
+
+    def _finish_send(self) -> None:
+        self._set_send_pending(False)
+        self._error_timer.stop()
+        self.send_error.setVisible(False)
+
+    def show_send_error(self, message: str) -> None:
+        self._set_send_pending(False)
+        self.send_error.setText(message)
+        self.send_error.setVisible(True)
+        self._error_timer.start(5000)
+
+    def _confirm_unknown_destination(self, dest: str) -> bool:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("可能无法送达")
+        box.setText("对方不在当前在线列表中")
+        box.setInformativeText(
+            f"{dest[:24]}… 可能已离线，或地址已过期。\n"
+            "消息仍会进入匿名队列，但大概率丢失。仍要发送吗？"
+        )
+        cancel = box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        send = box.addButton("仍要发送", QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(cancel)
+        box.exec()
+        return box.clickedButton() is send
+
     def _emit_send(self) -> None:
+        if self._send_pending:
+            return
         dest = self.dest.currentText().strip()
         text = self.input.toPlainText().strip()
         if not dest or not text:
             return
+        if dest not in self._contacts and not self._confirm_unknown_destination(dest):
+            return
+        self._error_timer.stop()
+        self.send_error.setVisible(False)
+        self._set_send_pending(True)
         self.send_requested.emit(dest, text)
 
     # -- rendering (called from controller signals) ---------------------------
 
     def set_state(self, state: str) -> None:
         self.state.setText(state)
-        if "发送会失败" in state or "⚠" in state:
-            self.dot.setStyleSheet(f"color: {DANGER}; font-size: 9px;")
-        else:
-            self.dot.setStyleSheet(f"color: {ACCENT}; font-size: 9px;")
+        color = (DANGER if ("发送会失败" in state or "⚠" in state)
+                 else ACCENT)
+        self.dot.setStyleSheet(f"background: {color}; border-radius: 3px;")
 
     def _update_dest_hint(self, *_args) -> None:
         dest = self.dest.currentText().strip()
@@ -774,8 +885,26 @@ class ChatPage(QWidget):
     def _show_messages(self) -> None:
         self.message_stack.setCurrentWidget(self.messages)
 
+    def _insert_date_divider(self, label: str) -> None:
+        from PyQt6.QtCore import QSize
+        divider = _DateDivider(label)
+        item = QListWidgetItem()
+        divider.adjustSize()
+        hint = divider.sizeHint()
+        width = max(self.messages.viewport().width(), 360)
+        item.setSizeHint(QSize(width, max(hint.height(), 28)))
+        self.messages.addItem(item)
+        self.messages.setItemWidget(item, divider)
+
+    def _ensure_date_divider(self, day: date) -> None:
+        if self._last_date == day:
+            return
+        self._last_date = day
+        self._insert_date_divider(_date_divider_label(day))
+
     def _append_row(self, row: MessageRow) -> None:
         from PyQt6.QtCore import QSize
+        self._ensure_date_divider(date.today())
         item = QListWidgetItem()
         self.messages.addItem(item)
         self.messages.setItemWidget(item, row)
@@ -822,8 +951,12 @@ class ChatPage(QWidget):
             delivered = bool(entry.get("delivered", False))
             verified_value = entry.get("verified")
             verified = None if verified_value is None else bool(verified_value)
+            raw_ts = entry.get("ts", "")
+            entry_day = _parse_ts_date(raw_ts)
+            if entry_day is not None:
+                self._ensure_date_divider(entry_day)
             entry_item, holder, bubble = _history_row(
-                entry.get("content", ""), entry.get("ts", ""),
+                entry.get("content", ""), raw_ts,
                 entry.get("origin", ""), mine, verified, delivered)
             self.messages.addItem(entry_item)
             self.messages.setItemWidget(entry_item, holder)
@@ -845,7 +978,7 @@ class ChatPage(QWidget):
         verified: bool | None = None,
     ) -> None:
         entry = {
-            "mine": mine, "content": text, "origin": origin, "ts": _stamp(),
+            "mine": mine, "content": text, "origin": origin, "ts": _now_iso(),
         }
         if mine:
             entry["delivered"] = delivered
@@ -870,6 +1003,7 @@ class ChatPage(QWidget):
         self._record(mine=False, text=content, origin=origin, verified=verified)
 
     def add_outgoing(self, text: str, msg_id: str = "") -> None:
+        self._finish_send()
         origin = "我 · 已进入匿名队列"
         bubble = Bubble(text, origin, mine=True, origin_color=MUTED)
         self._append_row(MessageRow(bubble, mine=True))
@@ -947,7 +1081,6 @@ class MainWindow(QMainWindow):
         self.controller.send_completed.connect(self._on_send_completed)
         self.controller.ack_received.connect(self._on_ack)
         self.controller.connect_failed.connect(self.connect_page.mark_failed)
-        self.controller.delivery_risk.connect(self._on_delivery_risk)
 
         if AUTOCONNECT:
             QTimer.singleShot(350, self.connect_page._emit_connect)
@@ -986,7 +1119,7 @@ class MainWindow(QMainWindow):
         if self._chat is None:
             return
         if error:
-            QMessageBox.warning(self, "发送失败", error)
+            self._chat.show_send_error(error)
             return
         # Echo exactly what was sent — never whatever is in the box now.
         self._chat.add_outgoing(text, msg_id=msg_id)
@@ -995,15 +1128,6 @@ class MainWindow(QMainWindow):
     def _on_ack(self, msg_id: str) -> None:
         if self._chat is not None and msg_id:
             self._chat.mark_delivered(msg_id)
-
-    def _on_delivery_risk(self, dest: str) -> None:
-        QMessageBox.warning(
-            self,
-            "可能无法送达",
-            f"对方 {dest[:24]}… 不在当前在线列表中：\n"
-            "对方可能已离线，或地址已过期。\n"
-            "消息仍会进入匿名队列，但大概率丢失——请从下拉框选择在线的对方。",
-        )
 
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         self.controller.shutdown()

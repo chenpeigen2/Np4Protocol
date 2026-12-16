@@ -107,6 +107,11 @@ ThemeData buildNp4Theme() {
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(foregroundColor: Np4Colors.textMuted),
     ),
+    textSelectionTheme: TextSelectionThemeData(
+      cursorColor: Np4Colors.accent,
+      selectionColor: Np4Colors.accent.withValues(alpha: 0.30),
+      selectionHandleColor: Np4Colors.accent,
+    ),
     dialogTheme: DialogThemeData(
       backgroundColor: Np4Colors.surface,
       shape: RoundedRectangleBorder(

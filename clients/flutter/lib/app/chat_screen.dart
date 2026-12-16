@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../bridge/np4_bridge.dart';
 import 'chat_history.dart';
+import 'date_label.dart';
 import 'theme.dart';
 
 class _ChatMessage {
@@ -279,8 +280,8 @@ class _ChatScreenState extends State<ChatScreen> {
   // -- presentation ---------------------------------------------------------
 
   String get _statusLine => _relayCount == 0
-      ? '无在线 relay · 发送会失败'
-      : '联系人 ${_peers.length} · relay $_relayCount';
+      ? '无在线中继 · 发送会失败'
+      : '联系人 ${_peers.length} · 中继 $_relayCount';
 
   String get _destHint {
     final dest = _destCtrl.text.trim();
@@ -513,6 +514,32 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  Widget _dateDivider(String label) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+      child: Row(
+        children: [
+          Expanded(child: Container(height: 1, color: Np4Colors.border)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: Np4Colors.textFaint,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Expanded(child: Container(height: 1, color: Np4Colors.border)),
+        ],
+      ),
+    );
+  }
+
   Widget _bubble(_ChatMessage m) {
     final mine = m.mine;
     final maxWidth =
@@ -649,7 +676,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
             const SizedBox(height: 7),
             const Text(
-              '从下方选择在线联系人，消息经 mix 网络送达。\n对方的身份只在验证标签通过后显示。',
+              '从下方选择在线联系人，消息经混洗网络送达。\n对方的身份只在验证标签通过后显示。',
               textAlign: TextAlign.center,
               style: TextStyle(
                   color: Np4Colors.textMuted, fontSize: 12.5, height: 1.6),
@@ -792,35 +819,39 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
                 Padding(
                   padding: const EdgeInsets.all(5),
-                  child: Material(
-                    color:
-                        canSend ? Np4Colors.accent : Np4Colors.surfaceElevated,
-                    borderRadius: BorderRadius.circular(12),
-                    child: InkWell(
+                  child: Tooltip(
+                    message: '发送',
+                    child: Material(
+                      color: canSend
+                          ? Np4Colors.accent
+                          : Np4Colors.surfaceElevated,
                       borderRadius: BorderRadius.circular(12),
-                      onTap: canSend ? _send : null,
-                      child: SizedBox(
-                        width: 42,
-                        height: 42,
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 160),
-                          child: _sending
-                              ? const Padding(
-                                  key: ValueKey('sending'),
-                                  padding: EdgeInsets.all(12),
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Np4Colors.textFaint,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: canSend ? _send : null,
+                        child: SizedBox(
+                          width: 42,
+                          height: 42,
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 160),
+                            child: _sending
+                                ? const Padding(
+                                    key: ValueKey('sending'),
+                                    padding: EdgeInsets.all(12),
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Np4Colors.textFaint,
+                                    ),
+                                  )
+                                : Icon(
+                                    Icons.arrow_upward_rounded,
+                                    key: const ValueKey('send'),
+                                    color: canSend
+                                        ? Np4Colors.onAccent
+                                        : Np4Colors.textFaint,
+                                    size: 22,
                                   ),
-                                )
-                              : Icon(
-                                  Icons.arrow_upward_rounded,
-                                  key: const ValueKey('send'),
-                                  color: canSend
-                                      ? Np4Colors.onAccent
-                                      : Np4Colors.textFaint,
-                                  size: 22,
-                                ),
+                          ),
                         ),
                       ),
                     ),
@@ -920,11 +951,25 @@ class _ChatScreenState extends State<ChatScreen> {
           Expanded(
             child: _messages.isEmpty
                 ? _emptyState
-                : ListView.builder(
-                    controller: _scrollCtrl,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    itemCount: _messages.length,
-                    itemBuilder: (context, i) => _bubble(_messages[i]),
+                : SelectionArea(
+                    child: ListView.builder(
+                      controller: _scrollCtrl,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      itemCount: _messages.length,
+                      itemBuilder: (context, i) {
+                        final message = _messages[i];
+                        final showDate = i == 0 ||
+                            !_sameDay(_messages[i - 1].time, message.time);
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (showDate)
+                              _dateDivider(dateDividerLabel(message.time)),
+                            _bubble(message),
+                          ],
+                        );
+                      },
+                    ),
                   ),
           ),
           SafeArea(top: false, child: _composer),
