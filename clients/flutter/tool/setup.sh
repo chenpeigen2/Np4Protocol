@@ -71,8 +71,8 @@ for f in macos/Runner/DebugProfile.entitlements macos/Runner/Release.entitlement
 done
 
 # Windows: copy the DLL next to the exe at build time.
-if [ -f windows/CMakeLists.txt ] && ! grep -q np4bridge.dll windows/CMakeLists.txt; then
-  cat >> windows/CMakeLists.txt <<'EOF'
+if [ -f windows/runner/CMakeLists.txt ] && ! grep -q np4bridge.dll windows/runner/CMakeLists.txt; then
+  cat >> windows/runner/CMakeLists.txt <<'EOF'
 
 # np4bridge native library (built by tool/build_native.sh)
 add_custom_command(TARGET ${BINARY_NAME} POST_BUILD

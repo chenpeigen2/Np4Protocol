@@ -60,7 +60,7 @@ SEP="$("$PY" -c 'import os; print(os.pathsep)')"
 
 echo
 case "$OS" in
-  macos) echo "打包完成：dist/np4chat.app（$MODE）";;
-  windows) echo "打包完成：dist/np4chat/np4chat.exe（$MODE）";;
-  linux) echo "打包完成：dist/np4chat/np4chat（$MODE）";;
+  macos) echo "打包完成：dist/np4chat.app（${MODE}）";;
+  windows) echo "打包完成：dist/np4chat/np4chat.exe（${MODE}）";;
+  linux) echo "打包完成：dist/np4chat/np4chat（${MODE}）";;
 esac
