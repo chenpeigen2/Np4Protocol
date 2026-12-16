@@ -51,6 +51,8 @@ from PyQt6.QtWidgets import (
 
 from np4_controller import AUTOCONNECT, BOOTSTRAP_ENV, ChatController, validate_bootstrap
 
+APP_VERSION = "0.0.2"
+
 # -- design tokens (mirror lib/app/theme.dart and the dashboard CSS) --------
 BG = "#080D18"
 SURFACE = "#101827"
@@ -1254,6 +1256,7 @@ def _frozen_logging() -> None:
 def main() -> int:
     sys.excepthook = _ui_excepthook
     app = QApplication(sys.argv)
+    app.setApplicationVersion(APP_VERSION)
     _dark_palette(app)
     _frozen_logging()
     app.setStyleSheet(GLOBAL_QSS)

@@ -29,7 +29,7 @@ jobs:
           -skip 'TestMDNSDiscovery'
           ./pkg/identity/ ./pkg/auth/ ./pkg/cell/ ./pkg/onion/
           ./pkg/mix/ ./pkg/message/ ./pkg/pathsel/ ./pkg/bridge/
-          ./pkg/p2p/ ./cmd/bootstrap/
+          ./pkg/p2p/ ./cmd/bootstrap/ ./cmd/np4cli/
       - name: np4 — full suite
         run: go test -count=1 ./pkg/np4/
       - name: Fuzz — seed corpora

@@ -1,0 +1,137 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  go-binaries:
+    name: Go binaries (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: go
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {goos: linux, goarch: amd64, archive: tar.gz}
+          - {goos: linux, goarch: arm64, archive: tar.gz}
+          - {goos: darwin, goarch: arm64, archive: tar.gz}
+          - {goos: darwin, goarch: amd64, archive: tar.gz}
+          - {goos: windows, goarch: amd64, archive: zip}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Ensure archive tools
+        if: matrix.archive == 'zip'
+        run: command -v zip >/dev/null || (sudo apt-get update && sudo apt-get install -y zip)
+      - name: Build release binaries
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          EXT=""
+          if [ "$GOOS" = "windows" ]; then EXT=".exe"; fi
+          LDFLAGS="-s -w -X Np4Protocol/go/pkg/version.Version=${VERSION}"
+          NAME="np4-${GITHUB_REF_NAME}-${GOOS}-${GOARCH}"
+          STAGE="dist/${NAME}"
+          mkdir -p "$STAGE"
+          CGO_ENABLED=0 go build -ldflags="$LDFLAGS" -o "$STAGE/bootstrap$EXT" ./cmd/bootstrap/
+          CGO_ENABLED=0 go build -ldflags="$LDFLAGS" -o "$STAGE/np4cli$EXT" ./cmd/np4cli/
+          cp ../README.md ../CHANGELOG.md "$STAGE/"
+          if [ "$GOOS" = "windows" ]; then
+            (cd dist && zip -r "${NAME}.zip" "${NAME}")
+          else
+            tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: go/dist/np4-${{ github.ref_name }}-${{ matrix.goos }}-${{ matrix.goarch }}.${{ matrix.archive }}
+          retention-days: 7
+
+  flutter-apk:
+    name: Android release APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/flutter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Locate Android NDK
+        run: |
+          SDK=${ANDROID_HOME:-/usr/local/lib/android/sdk}
+          echo "SDK=$SDK"; ls "$SDK" 2>/dev/null | head -20
+          NDKS=$(ls -d "$SDK/ndk"/* 2>/dev/null | sort -V || true)
+          echo "preinstalled NDKs: ${NDKS:-none}"
+          if [ -z "$NDKS" ]; then
+            SDKMANAGER=$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -1 || true)
+            echo "sdkmanager: ${SDKMANAGER:-not found}"
+            test -n "$SDKMANAGER"
+            yes | "$SDKMANAGER" --sdk_root="$SDK" --install "ndk;27.0.12077973" >/dev/null
+            NDKS=$(ls -d "$SDK/ndk"/* | sort -V)
+          fi
+          echo "ANDROID_NDK_HOME=$SDK/ndk" >> "$GITHUB_ENV"
+          ls -d "$SDK"/ndk/*/toolchains/llvm/prebuilt/*/bin | head -2
+      - name: Build native libs (android)
+        run: ./tool/build_native.sh android
+      - run: flutter pub get
+      - run: flutter build apk --release --split-per-abi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: clients/flutter/build/app/outputs/flutter-apk/*-release.apk
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: [go-binaries, flutter-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Build checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          ls -lh
+          sha256sum np4-* *.apk > SHA256SUMS
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          FILES=(dist/np4-* dist/*.apk dist/SHA256SUMS)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+          else
+            gh release create "$TAG" "${FILES[@]}" \
+              --title "Np4Protocol ${TAG}" \
+              --notes-file CHANGELOG.md
+          fi

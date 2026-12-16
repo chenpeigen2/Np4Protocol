@@ -1,5 +1,7 @@
 # Np4Protocol
 
+当前发布：**v0.0.2**
+
 基于 **Mixnet（混洗网络）** 的匿名通信协议，以元数据保护为核心目标：通过对定长 cell 进行批量混洗、延迟与洋葱式逐跳加密，为收发双方提供匿名性，同时保证消息**可验证归属**（匿名但可验真）。
 
 完整协议规范见 **[docs/protocol.md](docs/protocol.md)**（实现状态以 `[impl]`/`[must]`/`[v2]`/`[cut]` 标记声明）。
@@ -62,6 +64,7 @@ docs/          协议规范（protocol.md）与计划文档
 cd go
 go build -ldflags="-s -w" -o bin/bootstrap ./cmd/bootstrap/
 go build -ldflags="-s -w" -o bin/np4cli    ./cmd/np4cli/
+./bin/np4cli --version   # 0.0.2
 
 # 2. 启动 bootstrap（单服务器模式：DHT 种子 + relay + 准入/限速可选）
 ./bin/bootstrap start --port 4000 --identity ./boot.id --web 8080
@@ -106,7 +109,7 @@ cd go
 go build ./... && go vet ./...
 go test -race -skip 'TestMDNSDiscovery' ./pkg/identity/ ./pkg/auth/ ./pkg/cell/ \
   ./pkg/onion/ ./pkg/mix/ ./pkg/message/ ./pkg/pathsel/ ./pkg/bridge/ \
-  ./pkg/p2p/ ./cmd/bootstrap/
+  ./pkg/p2p/ ./cmd/bootstrap/ ./cmd/np4cli/
 go test ./pkg/np4/            # ~180s 重量级集成测试（重大并发改动后可
                               #  跑一次 go test -race ./pkg/np4/ 全量审计，约 3.5 分钟）
 ```

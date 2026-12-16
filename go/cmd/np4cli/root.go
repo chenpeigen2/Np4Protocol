@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"Np4Protocol/go/pkg/np4"
+	"Np4Protocol/go/pkg/version"
 
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/multiformats/go-multiaddr"
@@ -23,9 +24,10 @@ var (
 )
 
 var rootCmd = &cobra.Command{
-	Use:   "np4cli",
-	Short: "Np4Protocol P2P client",
-	Long:  "Np4Protocol anonymous communication client with libp2p peer discovery",
+	Use:     "np4cli",
+	Short:   "Np4Protocol P2P client",
+	Long:    "Np4Protocol anonymous communication client with libp2p peer discovery",
+	Version: version.Version,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		n, err := initNode()
 		if err != nil {

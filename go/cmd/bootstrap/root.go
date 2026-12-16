@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 
+	"Np4Protocol/go/pkg/version"
+
 	"github.com/spf13/cobra"
 )
 
@@ -12,9 +14,10 @@ var (
 )
 
 var rootCmd = &cobra.Command{
-	Use:   "np4bootstrap",
-	Short: "Np4Protocol DHT bootstrap node",
-	Long:  "Np4Protocol bootstrap node - a long-lived DHT server that helps peers discover each other",
+	Use:     "np4bootstrap",
+	Short:   "Np4Protocol DHT bootstrap node",
+	Long:    "Np4Protocol bootstrap node - a long-lived DHT server that helps peers discover each other",
+	Version: version.Version,
 }
 
 func init() {

@@ -272,6 +272,11 @@ class _MemorySettings:
         self.values[key] = value
 
 
+class ReleaseVersionTest(unittest.TestCase):
+    def test_app_version_matches_release(self) -> None:
+        self.assertEqual(main.APP_VERSION, "0.0.2")
+
+
 class ConnectionSettingsTest(unittest.TestCase):
     def test_connect_page_restores_and_saves_last_connection(self) -> None:
         store: dict = {}
