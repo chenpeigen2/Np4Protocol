@@ -1096,7 +1096,15 @@ func (n *Node) PublishKeys() error {
 		return fmt.Errorf("publish key: %w", err)
 	}
 	// Advertise under the peers rendezvous so ListPeers (client peer pickers)
-	// discovers us. Short TTL + republish: dead nodes vanish within ~2 min.
+	// discovers us. Do one synchronous provider advertisement first: one-shot
+	// commands (np4cli send) exit as soon as the packet is flushed, so an
+	// async-only loop could die before publishing the provider record. The
+	// TTL loop then keeps the record fresh for long-lived nodes.
+	adCtx, adCancel := context.WithTimeout(n.ctx, 10*time.Second)
+	defer adCancel()
+	if err := p2p.AdvertiseRendezvousSync(adCtx, n.dht, RendezvousPeers); err != nil {
+		return fmt.Errorf("advertise peers: %w", err)
+	}
 	p2p.AdvertiseRendezvousTTL(n.ctx, n.dht, RendezvousPeers, peerAdvertiseTTL)
 	return nil
 }

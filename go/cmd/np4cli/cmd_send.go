@@ -49,6 +49,12 @@ var sendCmd = &cobra.Command{
 			fmt.Printf("Sent to %s (WARNING: unprotected direct send, no anonymity)\n", pid)
 			return nil
 		}
+		// Make this identity discoverable/verifiable before sending. Without
+		// this a persistent identity used only via one-shot `send` never
+		// enters receivers' contact caches and its messages stay unverified.
+		if err := n.PublishKeys(); err != nil {
+			return fmt.Errorf("publish sender keys: %w", err)
+		}
 		if err := n.Send(pid, []byte(content)); err != nil {
 			return fmt.Errorf("send failed: %w", err)
 		}

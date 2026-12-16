@@ -141,6 +141,8 @@ layer_ciphertext = eph_pub(32) ‖ nonce(12) ‖ ChaCha20-Poly1305(flag ‖ rout
 - `x25519_pub`：**当前轮换桶的 X25519 子密钥**（见「密钥轮换」），发送端直接用于洋葱末跳与 sender-auth tag。
 - `sig`：主私钥对 `"np4-rotation-v1" ‖ bucket ‖ x25519_pub` 的 Ed25519 签名——防止任何人替别人发布子密钥。
 - Validator 与 GetKey 端侧均走同一解析：框架 → 绑定 → 验签，全过才算数。
+- `PublishKeys` 在返回前同步完成一次 `np4-peers` provider 广告（随后半 TTL 后台重发）；
+  `np4cli send` 等一次性进程因此在退出前留下可发现的 key/provider 记录。
 - 多值竞争时 validator `Select` 按签名内的 `bucket` 选择最大且验签合法的记录；
   畸形/旧记录不能遮蔽较新的子密钥，全部无效则报错。
 - 端侧取 key 时再检查 bucket 时间窗：超前 >1 个 bucket 或早于保留窗

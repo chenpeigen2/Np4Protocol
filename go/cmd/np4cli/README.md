@@ -80,7 +80,7 @@ Sent (mix) to 12D3KooW...
 | `np4cli id` | 显示本节点的 Peer ID 和地址 |
 | `np4cli peers` | 通过 DHT rendezvous 发现在线节点 |
 | `np4cli relay` | 作为 mix relay 运行（在 DHT 广告，参与路径选择） |
-| `np4cli send <peer-id> <消息>` | 走 mix 发送；`--insecure` 显式直连（**无匿名性**，输出有 WARNING） |
+| `np4cli send <peer-id> <消息>` | 走 mix 发送（自动发布并广告发送者 key）；`--insecure` 显式直连（**无匿名性**，输出有 WARNING） |
 | `np4cli chat` | 交互式聊天；mix 模式自动发布 key；`--insecure` 直连模式 |
 
 ## 全局参数
@@ -99,5 +99,6 @@ Sent (mix) to 12D3KooW...
 
 - **离线即丢**：对方不在线或未完成 key 发布 → 消息丢失（无 presence、无离线队列）。
 - **送达回执**：已验证消息送达后 chat 打印 `✓✓ 已送达 <对方>`（经 mix 回执，见 spec「端到端送达回执」）；未验证/匿名发送无回执。
+- **单发 key 发布**：非 `--insecure` 的 `np4cli send` 发送前会自动发布 key 并同步完成一次 `np4-peers` 广告，使该身份后续可被接收端联系人缓存发现并验证（首个消息仍取决于接收端下一次 30s 刷新）。
 - **冷启动延迟**：新节点加入后 DHT 路由表需要数秒预热；路径选择会自动重试（最长 25s）。
 - 节点发现使用 Kademlia DHT；relay 发现使用 `np4-relay` rendezvous。

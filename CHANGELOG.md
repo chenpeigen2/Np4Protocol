@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- `np4cli send` now publishes and synchronously advertises the sender key before a mix send, so persistent identities used only via one-shot `send` enter receivers' contact caches and subsequent messages verify.
+- `PublishKeys` performs one synchronous `np4-peers` provider advertisement before returning; the TTL republish loop stays active for long-lived nodes.
+
 ## [0.0.3] - 2026-12-16
 
 ### Added
