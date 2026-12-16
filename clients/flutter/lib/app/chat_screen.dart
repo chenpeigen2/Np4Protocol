@@ -27,13 +27,16 @@ class _ChatMessage {
   final bool verified;
 
   /// Bridge-assigned id for outgoing messages; a matching ack event flips
-  /// [delivered] (silent → ✓✓ delivered).
+  /// [delivered] (queued → ✓✓ delivered).
   final String? msgId;
   bool delivered;
 
   String get shortSender =>
       sender.length > 12 ? '${sender.substring(0, 12)}…' : sender;
 }
+
+String _shortPeer(String peerId, [int max = 16]) =>
+    peerId.length > max ? '${peerId.substring(0, max)}…' : peerId;
 
 /// Mix-routed chat. The peer appears as "anonymous" unless the sender-auth
 /// tag attributes them; our own messages are echoed locally. Delivery is
@@ -55,8 +58,7 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen>
-    with TickerProviderStateMixin {
+class _ChatScreenState extends State<ChatScreen> {
   final _inputCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
   final _messages = <_ChatMessage>[];
@@ -69,26 +71,15 @@ class _ChatScreenState extends State<ChatScreen>
   // Chat history lives next to the identity file (same trust boundary,
   // same backup story) — see ChatHistory.
   ChatHistory? _history;
-  // Slow breathing on the empty-state badge.
-  late final AnimationController _emptyFx = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 2400),
-  );
-  late final Animation<double> _emptyPulse = Tween(begin: 0.0, end: 1.0)
-      .animate(CurvedAnimation(parent: _emptyFx, curve: Curves.easeInOut));
-  // "Launch" micro-interaction on the send button after a send lands.
-  late final AnimationController _sendFx = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 340),
-  );
 
   @override
   void initState() {
     super.initState();
-    _emptyFx.repeat(reverse: true);
     _sub = widget.client.messages.listen(_onIncoming, onError: (Object e) {
       _toast('接收异常：$e');
     });
+    _inputCtrl.addListener(_onComposerChanged);
+    _destCtrl.addListener(_onComposerChanged);
     if (widget.historyPath.isNotEmpty) {
       _history = ChatHistory(widget.historyPath);
       _loadHistory();
@@ -97,6 +88,10 @@ class _ChatScreenState extends State<ChatScreen>
     // Peer liveness: discovery records churn as nodes join and leave.
     _peersTimer =
         Timer.periodic(const Duration(seconds: 30), (_) => _refreshPeers());
+  }
+
+  void _onComposerChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _refreshPeers() async {
@@ -128,10 +123,10 @@ class _ChatScreenState extends State<ChatScreen>
 
   @override
   void dispose() {
-    _sendFx.dispose();
-    _emptyFx.dispose();
     _peersTimer?.cancel();
     _sub?.cancel();
+    _inputCtrl.removeListener(_onComposerChanged);
+    _destCtrl.removeListener(_onComposerChanged);
     _inputCtrl.dispose();
     _destCtrl.dispose();
     _scrollCtrl.dispose();
@@ -142,6 +137,7 @@ class _ChatScreenState extends State<ChatScreen>
   void _loadHistory() {
     final history = _history;
     if (history == null) return;
+    final loaded = <_ChatMessage>[];
     for (final entry in history.load()) {
       final mine = (entry['mine'] as bool?) ?? false;
       final verified = (entry['verified'] as bool?) ?? false;
@@ -150,18 +146,18 @@ class _ChatScreenState extends State<ChatScreen>
       try {
         time = DateTime.parse(entry['ts'] as String);
       } catch (_) {}
-      setState(() {
-        _messages.add(_ChatMessage(
-          sender: sender,
-          text: (entry['content'] as String?) ?? '',
-          time: time,
-          mine: mine,
-          verified: verified,
-          msgId: entry['msg_id'] as String?,
-          delivered: (entry['delivered'] as bool?) ?? false,
-        ));
-      });
+      loaded.add(_ChatMessage(
+        sender: sender,
+        text: (entry['content'] as String?) ?? '',
+        time: time,
+        mine: mine,
+        verified: verified,
+        msgId: entry['msg_id'] as String?,
+        delivered: (entry['delivered'] as bool?) ?? false,
+      ));
     }
+    if (loaded.isEmpty) return;
+    _messages.addAll(loaded);
     _scrollToBottom();
   }
 
@@ -181,22 +177,17 @@ class _ChatScreenState extends State<ChatScreen>
     if (msg.isAck) {
       // Delivery receipt: flip the matching outgoing bubble to delivered.
       debugPrint('[np4] delivered ${msg.content} (acked by ${msg.sender})');
-      setState(() {
-        for (final m in _messages) {
-          if (m.msgId == msg.content && !m.delivered) {
-            m.delivered = true;
-            _history?.append({
-              'mine': true,
-              'sender': m.sender,
-              'verified': false,
-              'delivered': true,
-              'content': m.text,
-              'ts': m.time.toIso8601String(),
-              'msg_id': m.msgId,
-            });
-          }
+      final ackedId = msg.content;
+      var changed = false;
+      for (final m in _messages) {
+        if (m.msgId == ackedId && !m.delivered) {
+          m.delivered = true;
+          changed = true;
         }
-      });
+      }
+      if (!changed) return;
+      if (ackedId.isNotEmpty) _history?.markDelivered(ackedId);
+      setState(() {});
       return;
     }
     // Debug builds log delivery so attached tooling (flutter run) can verify
@@ -217,6 +208,7 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   Future<void> _send() async {
+    if (_sending) return;
     final text = _inputCtrl.text.trim();
     final dest = _destCtrl.text.trim();
     if (text.isEmpty || dest.isEmpty) return;
@@ -227,8 +219,7 @@ class _ChatScreenState extends State<ChatScreen>
         context: context,
         builder: (_) => AlertDialog(
           title: const Text('可能无法送达'),
-          content: Text(
-              '对方 ${dest.substring(0, dest.length > 24 ? 24 : dest.length)}… 不在当前在线列表中：\n'
+          content: Text('对方 ${_shortPeer(dest, 24)} 不在当前在线列表中：\n'
               '对方可能已离线，或地址已过期。\n'
               '消息仍会进入匿名队列，但大概率丢失。仍要发送吗？'),
           actions: [
@@ -247,7 +238,6 @@ class _ChatScreenState extends State<ChatScreen>
     try {
       final msgId = await widget.client.send(dest, text);
       unawaited(HapticFeedback.mediumImpact());
-      _sendFx.forward(from: 0);
       setState(() {
         _messages.add(_ChatMessage(
           sender: 'me',
@@ -257,8 +247,8 @@ class _ChatScreenState extends State<ChatScreen>
           msgId: msgId,
         ));
         _record(_messages.last);
-        _inputCtrl.clear();
       });
+      _inputCtrl.clear();
       _scrollToBottom();
     } catch (e) {
       _toast('发送失败：$e');
@@ -282,90 +272,242 @@ class _ChatScreenState extends State<ChatScreen>
   void _toast(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   // -- presentation ---------------------------------------------------------
 
   String get _statusLine => _relayCount == 0
-      ? '无在线 relay — 发送会失败'
-      : '联系人 ${_peers.length} · relay $_relayCount · 尽力送达';
+      ? '无在线 relay · 发送会失败'
+      : '联系人 ${_peers.length} · relay $_relayCount';
+
+  String get _destHint {
+    final dest = _destCtrl.text.trim();
+    if (dest.isEmpty) return '选择在线联系人；也可以粘贴对方的 Peer ID';
+    if (_peers.any((p) => p.peerId == dest)) {
+      return '在线 · 消息会进入匿名队列，送达后显示已送达';
+    }
+    return '不在当前在线列表 · 对方可能离线或地址已过期';
+  }
+
+  Color get _destHintColor {
+    final dest = _destCtrl.text.trim();
+    if (dest.isEmpty) return Np4Colors.textFaint;
+    if (_peers.any((p) => p.peerId == dest)) return Np4Colors.textMuted;
+    return Np4Colors.warn;
+  }
 
   void _showPeerPicker() {
     showModalBottomSheet<void>(
       context: context,
       builder: (sheetCtx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Row(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
                 children: [
                   const Expanded(
-                    child: Text('在线联系人',
-                        style: TextStyle(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '在线联系人',
+                          style: TextStyle(
                             color: Np4Colors.textPrimary,
                             fontSize: 16,
-                            fontWeight: FontWeight.w600)),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        SizedBox(height: 3),
+                        Text(
+                          '列表每 30 秒自动刷新',
+                          style: TextStyle(
+                              color: Np4Colors.textFaint, fontSize: 11.5),
+                        ),
+                      ],
+                    ),
                   ),
-                  Text('${_peers.length}',
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Np4Colors.accentContainer,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      '${_peers.length}',
                       style: const TextStyle(
-                          color: Np4Colors.textFaint, fontSize: 13)),
+                        color: Np4Colors.accent,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
                 ],
               ),
-            ),
-            const Divider(),
-            if (_peers.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 28),
-                child: Text('没有在线联系人',
-                    style: TextStyle(color: Np4Colors.textFaint, fontSize: 13)),
-              )
-            else
-              Flexible(
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: _peers.length,
-                  itemBuilder: (ctx, i) {
-                    final p = _peers[i];
-                    return TweenAnimationBuilder<double>(
-                      tween: Tween(begin: 0, end: 1),
-                      duration: Duration(milliseconds: 240 + i * 45),
-                      curve: Curves.easeOutCubic,
-                      builder: (ctx, t, child) => Opacity(
-                        opacity: t.clamp(0, 1),
-                        child: Transform.translate(
-                            offset: Offset(14 * (1 - t), 0), child: child),
+              const SizedBox(height: 14),
+              if (_peers.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 30),
+                  child: Column(
+                    children: [
+                      Icon(Icons.group_outlined,
+                          size: 34, color: Np4Colors.textFaint),
+                      SizedBox(height: 12),
+                      Text(
+                        '还没有在线联系人',
+                        style: TextStyle(
+                            color: Np4Colors.textPrimary,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600),
                       ),
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          radius: 18,
-                          backgroundColor: Np4Colors.accentContainer,
-                          child: Text(p.peerId.substring(8, 9).toUpperCase(),
-                              style: const TextStyle(
-                                  color: Np4Colors.accent,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600)),
-                        ),
-                        title: Text(
-                          '${p.peerId.substring(0, 16)}…',
-                          style: const TextStyle(
-                              color: Np4Colors.textPrimary, fontSize: 14),
-                        ),
-                        trailing: const Icon(Icons.chevron_right,
-                            color: Np4Colors.textFaint),
+                      SizedBox(height: 5),
+                      Text(
+                        '等待其他节点上线，或点击刷新。',
+                        style:
+                            TextStyle(color: Np4Colors.textFaint, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: _peers.length,
+                    separatorBuilder: (_, __) =>
+                        const Divider(height: 1, color: Np4Colors.border),
+                    itemBuilder: (ctx, i) {
+                      final p = _peers[i];
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(12),
                         onTap: () {
                           Navigator.of(sheetCtx).pop();
-                          setState(() => _destCtrl.text = p.peerId);
+                          _destCtrl.text = p.peerId;
                         },
-                      ),
-                    );
-                  },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 4, vertical: 11),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(
+                                  color: Np4Colors.accentContainer,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: Np4Colors.accent
+                                        .withValues(alpha: 0.24),
+                                  ),
+                                ),
+                                child: const Icon(Icons.person_outline,
+                                    size: 19, color: Np4Colors.accent),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _shortPeer(p.peerId),
+                                      style: const TextStyle(
+                                        color: Np4Colors.textPrimary,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    const Text(
+                                      '在线 · 可发送',
+                                      style: TextStyle(
+                                          color: Np4Colors.textFaint,
+                                          fontSize: 11.5),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const Icon(Icons.chevron_right_rounded,
+                                  size: 20, color: Np4Colors.textFaint),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showIdentitySheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.fingerprint_rounded,
+                      size: 22, color: Np4Colors.accent),
+                  SizedBox(width: 10),
+                  Text(
+                    '我的匿名身份',
+                    style: TextStyle(
+                      color: Np4Colors.textPrimary,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '把这段 Peer ID 发给对方，对方才能寻址你。',
+                style: TextStyle(
+                    color: Np4Colors.textMuted, fontSize: 12.5, height: 1.5),
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Np4Colors.surfaceHigh,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Np4Colors.border),
+                ),
+                child: SelectableText(
+                  widget.client.peerId,
+                  style: const TextStyle(
+                    color: Np4Colors.textPrimary,
+                    fontSize: 12.5,
+                    height: 1.5,
+                    fontFamily: 'monospace',
+                  ),
                 ),
               ),
-            const SizedBox(height: 8),
-          ],
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: widget.client.peerId));
+                  Navigator.of(sheetCtx).pop();
+                  _toast('已复制 Peer ID');
+                },
+                icon: const Icon(Icons.copy_rounded, size: 18),
+                label: const Text('复制 Peer ID'),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -373,102 +515,106 @@ class _ChatScreenState extends State<ChatScreen>
 
   Widget _bubble(_ChatMessage m) {
     final mine = m.mine;
+    final maxWidth =
+        (MediaQuery.sizeOf(context).width * 0.78).clamp(220.0, 520.0);
+    final time =
+        '${m.time.hour.toString().padLeft(2, '0')}:${m.time.minute.toString().padLeft(2, '0')}';
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: TweenAnimationBuilder<double>(
-        tween: Tween(begin: 0, end: 1),
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
-        builder: (ctx, t, child) => Opacity(
-          opacity: t.clamp(0, 1),
-          child: Transform.translate(
-            offset: Offset(0, 10 * (1 - t)),
-            child: Transform.scale(scale: 0.96 + 0.04 * t, child: child),
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 5, horizontal: 14),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+        constraints: BoxConstraints(maxWidth: maxWidth),
+        decoration: BoxDecoration(
+          color: mine ? Np4Colors.accentContainer : Np4Colors.surfaceHigh,
+          border: Border.all(
+            color: mine
+                ? Np4Colors.accent.withValues(alpha: 0.28)
+                : Np4Colors.border,
+          ),
+          borderRadius: BorderRadius.only(
+            topLeft: const Radius.circular(16),
+            topRight: const Radius.circular(16),
+            bottomLeft: Radius.circular(mine ? 16 : 4),
+            bottomRight: Radius.circular(mine ? 4 : 16),
           ),
         ),
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 5, horizontal: 14),
-          padding: const EdgeInsets.fromLTRB(14, 9, 14, 7),
-          constraints: BoxConstraints(
-              maxWidth: MediaQuery.of(context).size.width * 0.78),
-          decoration: BoxDecoration(
-            color: mine ? Np4Colors.accentContainer : Np4Colors.surfaceHigh,
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.25),
-                blurRadius: 8,
-                offset: const Offset(0, 2),
-              ),
-            ],
-            border: Border.all(
-              color: mine
-                  ? Np4Colors.accent.withValues(alpha: 0.28)
-                  : Np4Colors.border,
-            ),
-            borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(18),
-              topRight: const Radius.circular(18),
-              bottomLeft: Radius.circular(mine ? 18 : 5),
-              bottomRight: Radius.circular(mine ? 5 : 18),
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (mine && m.delivered)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.done_all, size: 13, color: Np4Colors.accent),
-                    const SizedBox(width: 4),
-                    Text(
-                      '已送达',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w500,
-                        color: Np4Colors.accent.withValues(alpha: 0.9),
-                      ),
-                    ),
-                  ],
-                ),
-              if (!mine) ...[
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      m.verified ? Icons.verified : Icons.error_outline,
-                      size: 13,
-                      color: m.verified ? Np4Colors.accent : Np4Colors.warn,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!mine) ...[
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    m.verified
+                        ? Icons.verified_rounded
+                        : Icons.warning_amber_rounded,
+                    size: 13,
+                    color: m.verified ? Np4Colors.accent : Np4Colors.warn,
+                  ),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
                       m.verified ? '已验证 · ${m.shortSender}' : '未验证来源',
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 11,
-                        fontWeight: FontWeight.w500,
+                        fontWeight: FontWeight.w600,
                         color: m.verified ? Np4Colors.accent : Np4Colors.warn,
                       ),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-              ],
-              Text(
-                m.text,
-                style: const TextStyle(
-                    color: Np4Colors.textPrimary, fontSize: 15, height: 1.45),
+                  ),
+                ],
               ),
-              const SizedBox(height: 3),
-              Align(
-                alignment: Alignment.centerRight,
-                child: Text(
-                  '${m.time.hour.toString().padLeft(2, '0')}:${m.time.minute.toString().padLeft(2, '0')}',
-                  style:
-                      const TextStyle(color: Np4Colors.textFaint, fontSize: 10),
-                ),
-              ),
+              const SizedBox(height: 4),
             ],
-          ),
+            Text(
+              m.text,
+              style: const TextStyle(
+                color: Np4Colors.textPrimary,
+                fontSize: 15,
+                height: 1.45,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    time,
+                    style: const TextStyle(
+                        color: Np4Colors.textFaint, fontSize: 10),
+                  ),
+                  if (mine) ...[
+                    const SizedBox(width: 7),
+                    Icon(
+                      m.delivered
+                          ? Icons.done_all_rounded
+                          : Icons.schedule_rounded,
+                      size: 12,
+                      color:
+                          m.delivered ? Np4Colors.accent : Np4Colors.textFaint,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      m.delivered ? '已送达' : '已进入队列',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w500,
+                        color: m.delivered
+                            ? Np4Colors.accent
+                            : Np4Colors.textFaint,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -476,38 +622,40 @@ class _ChatScreenState extends State<ChatScreen>
 
   Widget get _emptyState {
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AnimatedBuilder(
-            animation: _emptyPulse,
-            builder: (ctx, _) {
-              final t = _emptyPulse.value;
-              return Container(
-                width: 72 + 8 * t,
-                height: 72 + 8 * t,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Np4Colors.surface,
-                  border: Border.all(
-                    color: Np4Colors.accent.withValues(alpha: 0.15 + 0.2 * t),
-                  ),
-                ),
-                child: const Icon(Icons.forum_outlined,
-                    size: 30, color: Np4Colors.textFaint),
-              );
-            },
-          ),
-          const SizedBox(height: 16),
-          const Text('还没有消息',
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 84,
+              height: 84,
+              decoration: BoxDecoration(
+                color: Np4Colors.surface,
+                borderRadius: BorderRadius.circular(26),
+                border: Border.all(color: Np4Colors.border),
+              ),
+              child: const Icon(Icons.shield_outlined,
+                  size: 38, color: Np4Colors.accent),
+            ),
+            const SizedBox(height: 18),
+            const Text(
+              '开始一段匿名对话',
               style: TextStyle(
-                  color: Np4Colors.textPrimary,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600)),
-          const SizedBox(height: 6),
-          const Text('在下方选择在线联系人，开始匿名对话',
-              style: TextStyle(color: Np4Colors.textFaint, fontSize: 12.5)),
-        ],
+                color: Np4Colors.textPrimary,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 7),
+            const Text(
+              '从下方选择在线联系人，消息经 mix 网络送达。\n对方的身份只在验证标签通过后显示。',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  color: Np4Colors.textMuted, fontSize: 12.5, height: 1.6),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -515,6 +663,8 @@ class _ChatScreenState extends State<ChatScreen>
   Widget get _composer {
     final dest = _destCtrl.text.trim();
     final destKnown = _peers.any((p) => p.peerId == dest);
+    final canSend =
+        !_sending && dest.isNotEmpty && _inputCtrl.text.trim().isNotEmpty;
     return Container(
       decoration: const BoxDecoration(
         color: Np4Colors.surface,
@@ -522,19 +672,29 @@ class _ChatScreenState extends State<ChatScreen>
       ),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Row(
             children: [
+              const Text(
+                '发送给',
+                style: TextStyle(
+                  color: Np4Colors.textMuted,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 10),
               Expanded(
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(12),
                   onTap: _showPeerPicker,
                   child: Container(
                     height: 42,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     decoration: BoxDecoration(
                       color: Np4Colors.surfaceHigh,
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(12),
                       border: Border.all(
                         color: dest.isEmpty
                             ? Np4Colors.border
@@ -545,17 +705,17 @@ class _ChatScreenState extends State<ChatScreen>
                     ),
                     child: Row(
                       children: [
-                        Icon(Icons.person_outline,
-                            size: 18,
+                        Icon(Icons.person_outline_rounded,
+                            size: 17,
                             color: dest.isEmpty
                                 ? Np4Colors.textFaint
-                                : Np4Colors.accent),
+                                : (destKnown
+                                    ? Np4Colors.accent
+                                    : Np4Colors.warn)),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            dest.isEmpty
-                                ? '选择在线联系人'
-                                : '${dest.substring(0, dest.length > 20 ? 20 : dest.length)}…',
+                            dest.isEmpty ? '选择在线联系人' : _shortPeer(dest, 28),
                             style: TextStyle(
                               fontSize: 13,
                               color: dest.isEmpty
@@ -565,77 +725,109 @@ class _ChatScreenState extends State<ChatScreen>
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        const Icon(Icons.expand_more,
+                        const Icon(Icons.expand_more_rounded,
                             size: 18, color: Np4Colors.textFaint),
                       ],
                     ),
                   ),
                 ),
               ),
+              const SizedBox(width: 8),
               IconButton(
-                icon: const Icon(Icons.refresh, size: 20),
-                color: Np4Colors.textMuted,
+                icon: const Icon(Icons.refresh_rounded, size: 19),
                 tooltip: '刷新在线节点',
                 onPressed: _refreshPeers,
+                style: IconButton.styleFrom(
+                  backgroundColor: Np4Colors.surfaceHigh,
+                  foregroundColor: Np4Colors.textMuted,
+                  side: const BorderSide(color: Np4Colors.border),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                  minimumSize: const Size(42, 42),
+                  fixedSize: const Size(42, 42),
+                  padding: EdgeInsets.zero,
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _inputCtrl,
-                  enabled: !_sending,
-                  onSubmitted: (_) => _send(),
-                  style: const TextStyle(
-                      color: Np4Colors.textPrimary, fontSize: 15),
-                  minLines: 1,
-                  maxLines: 4,
-                  textInputAction: TextInputAction.send,
-                  decoration: const InputDecoration(
-                    hintText: '输入消息…',
-                    contentPadding:
-                        EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  ),
-                ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(3, 6, 3, 9),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                _destHint,
+                style: TextStyle(color: _destHintColor, fontSize: 11.5),
               ),
-              const SizedBox(width: 8),
-              Material(
-                color: _sending ? Np4Colors.surfaceHigh : Np4Colors.accent,
-                borderRadius: BorderRadius.circular(24),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(24),
-                  onTap: _sending ? null : _send,
-                  child: SizedBox(
-                    width: 46,
-                    height: 46,
-                    child: AnimatedBuilder(
-                      animation: _sendFx,
-                      builder: (ctx, _) {
-                        final t = _sendFx.value;
-                        // Two phases: the arrow departs upward, then
-                        // re-enters from below — a quiet "launched" beat.
-                        final dy = t < 0.5
-                            ? -22 * Curves.easeIn.transform(t * 2)
-                            : 22 *
-                                (1 - Curves.easeOut.transform((t - 0.5) * 2));
-                        final opacity = t < 0.5 ? 1 - t * 2 : (t - 0.5) * 2;
-                        return Transform.translate(
-                          offset: Offset(0, dy),
-                          child: Opacity(
-                            opacity: opacity.clamp(0, 1),
-                            child: const Icon(Icons.arrow_upward_rounded,
-                                color: Np4Colors.onAccent, size: 24),
-                          ),
-                        );
-                      },
+            ),
+          ),
+          Container(
+            decoration: BoxDecoration(
+              color: Np4Colors.surfaceHigh,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Np4Colors.border),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _inputCtrl,
+                    enabled: !_sending,
+                    onSubmitted: (_) => _send(),
+                    style: const TextStyle(
+                        color: Np4Colors.textPrimary, fontSize: 15),
+                    minLines: 1,
+                    maxLines: 4,
+                    textInputAction: TextInputAction.send,
+                    decoration: const InputDecoration(
+                      hintText: '输入消息…',
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
+                      contentPadding: EdgeInsets.fromLTRB(14, 12, 8, 12),
                     ),
                   ),
                 ),
-              ),
-            ],
+                Padding(
+                  padding: const EdgeInsets.all(5),
+                  child: Material(
+                    color:
+                        canSend ? Np4Colors.accent : Np4Colors.surfaceElevated,
+                    borderRadius: BorderRadius.circular(12),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: canSend ? _send : null,
+                      child: SizedBox(
+                        width: 42,
+                        height: 42,
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 160),
+                          child: _sending
+                              ? const Padding(
+                                  key: ValueKey('sending'),
+                                  padding: EdgeInsets.all(12),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Np4Colors.textFaint,
+                                  ),
+                                )
+                              : Icon(
+                                  Icons.arrow_upward_rounded,
+                                  key: const ValueKey('send'),
+                                  color: canSend
+                                      ? Np4Colors.onAccent
+                                      : Np4Colors.textFaint,
+                                  size: 22,
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -646,69 +838,82 @@ class _ChatScreenState extends State<ChatScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        toolbarHeight: 68,
+        titleSpacing: 16,
+        title: Row(
           children: [
-            const Text('NP4 匿名聊天'),
-            const SizedBox(height: 2),
-            Row(
-              children: [
-                Container(
-                  width: 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color:
-                        _relayCount == 0 ? Np4Colors.danger : Np4Colors.accent,
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: Np4Colors.accentContainer,
+                borderRadius: BorderRadius.circular(11),
+                border:
+                    Border.all(color: Np4Colors.accent.withValues(alpha: 0.28)),
+              ),
+              child: const Icon(Icons.shield_outlined,
+                  size: 18, color: Np4Colors.accent),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    '匿名会话',
+                    style: TextStyle(
+                      color: Np4Colors.textPrimary,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  _statusLine,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: _relayCount == 0
-                        ? Np4Colors.danger
-                        : Np4Colors.textMuted,
+                  const SizedBox(height: 3),
+                  Row(
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: _relayCount == 0
+                              ? Np4Colors.danger
+                              : Np4Colors.accent,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          _statusLine,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: _relayCount == 0
+                                ? Np4Colors.danger
+                                : Np4Colors.textMuted,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.info_outline, size: 20),
+            icon: const Icon(Icons.fingerprint_rounded, size: 21),
             color: Np4Colors.textMuted,
             tooltip: '我的 Peer ID',
-            onPressed: () {
-              showDialog<void>(
-                context: context,
-                builder: (_) => AlertDialog(
-                  title: const Text('我的 Peer ID'),
-                  content: SelectableText(
-                    widget.client.peerId,
-                    style: const TextStyle(
-                        color: Np4Colors.textPrimary,
-                        fontSize: 12.5,
-                        fontFamily: 'monospace'),
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () {
-                        Clipboard.setData(
-                            ClipboardData(text: widget.client.peerId));
-                        Navigator.of(context).pop();
-                        _toast('已复制');
-                      },
-                      child: const Text('复制'),
-                    ),
-                  ],
-                ),
-              );
-            },
+            onPressed: _showIdentitySheet,
           ),
+          const SizedBox(width: 4),
         ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(height: 1, color: Np4Colors.border),
+        ),
       ),
       body: Column(
         children: [
@@ -717,7 +922,7 @@ class _ChatScreenState extends State<ChatScreen>
                 ? _emptyState
                 : ListView.builder(
                     controller: _scrollCtrl,
-                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
                     itemCount: _messages.length,
                     itemBuilder: (context, i) => _bubble(_messages[i]),
                   ),

@@ -6,6 +6,7 @@ import '../bridge/np4_ffi.dart';
 import 'chat_screen.dart';
 import 'theme.dart';
 import 'transitions.dart';
+import 'validation.dart';
 
 /// Build-time demo/dev hooks (flutter run --dart-define=...):
 ///   NP4_BOOTSTRAP=multiaddr  prefills the bootstrap field
@@ -24,40 +25,15 @@ class ConnectScreen extends StatefulWidget {
   State<ConnectScreen> createState() => _ConnectScreenState();
 }
 
-class _ConnectScreenState extends State<ConnectScreen>
-    with TickerProviderStateMixin {
+class _ConnectScreenState extends State<ConnectScreen> {
   final _bootstrapCtrl = TextEditingController();
   final _hopsCtrl = TextEditingController(text: '1');
   bool _connecting = false;
   String _status = '';
 
-  // One ticker, three clocks: a repeating shield pulse, a one-shot entrance
-  // for the staggered choreography, and a slow ambient glow drift.
-  late final AnimationController _pulseFx = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 2200),
-  );
-  late final Animation<double> _pulse = Tween(begin: 0.0, end: 1.0).animate(
-    CurvedAnimation(parent: _pulseFx, curve: Curves.easeInOut),
-  );
-  late final AnimationController _enterFx = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1150),
-  );
-  late final AnimationController _glowFx = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 9000),
-  );
-  late final Animation<double> _glow = Tween(begin: 0.0, end: 1.0).animate(
-    CurvedAnimation(parent: _glowFx, curve: Curves.easeInOut),
-  );
-
   @override
   void initState() {
     super.initState();
-    _pulseFx.repeat(reverse: true);
-    _glowFx.repeat(reverse: true);
-    _enterFx.forward();
     if (_kEnvBootstrap.isNotEmpty) {
       _bootstrapCtrl.text = _kEnvBootstrap;
     }
@@ -68,9 +44,6 @@ class _ConnectScreenState extends State<ConnectScreen>
 
   @override
   void dispose() {
-    _enterFx.dispose();
-    _glowFx.dispose();
-    _pulseFx.dispose();
     _bootstrapCtrl.dispose();
     _hopsCtrl.dispose();
     super.dispose();
@@ -78,14 +51,21 @@ class _ConnectScreenState extends State<ConnectScreen>
 
   Future<void> _connect() async {
     final bootstrap = _bootstrapCtrl.text.trim();
-    if (bootstrap.isEmpty) {
-      _showError('请填写 bootstrap 节点的 multiaddr');
+    final bootstrapError = validateBootstrap(bootstrap);
+    if (bootstrapError != null) {
+      _showError(bootstrapError);
       return;
     }
-    final hops = int.tryParse(_hopsCtrl.text.trim()) ?? 1;
+    final hopsError = validateHops(_hopsCtrl.text);
+    if (hopsError != null) {
+      _showError(hopsError);
+      return;
+    }
+    final hops =
+        int.parse(_hopsCtrl.text.trim().isEmpty ? '1' : _hopsCtrl.text.trim());
     setState(() {
       _connecting = true;
-      _status = '正在创建节点（加载身份、启动 libp2p）…';
+      _status = '正在创建节点，加载身份并启动网络…';
     });
 
     try {
@@ -97,9 +77,8 @@ class _ConnectScreenState extends State<ConnectScreen>
         hops: hops,
       ));
       debugPrint('[np4] connected as ${client.peerId}');
-      setState(() => _status = '已连接，正在向 DHT 发布密钥（对方需要它才能寻址你）…');
-      // publish_keys already ran inside connect(); give the DHT a moment and
-      // hand off. Cold-start: path selection retries up to 25s on first send.
+      setState(() => _status = '已连接，正在向 DHT 发布密钥…');
+      // publish_keys already ran inside connect(); hand off immediately.
       if (!mounted) return;
       Navigator.of(context).pushReplacement(FadeSlideRoute(
         builder: (_) => ChatScreen(
@@ -120,256 +99,338 @@ class _ConnectScreenState extends State<ConnectScreen>
 
   void _showError(String message) {
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: Container(
-        // A single soft glow at the top — it drifts, slowly, so the screen
-        // never feels frozen. The only ornament here.
-        decoration: BoxDecoration(
-          gradient: RadialGradient(
-            center: Alignment.lerp(const Alignment(-0.9, -1.3),
-                const Alignment(0.7, -1.1), _glow.value)!,
-            radius: 1.4,
-            colors: const [Color(0x1434D399), Colors.transparent],
-            stops: const [0, 0.55],
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF0C1424), Np4Colors.bg, Color(0xFF080D18)],
           ),
         ),
         child: SafeArea(
           child: LayoutBuilder(
-            builder: (ctx, constraints) => SingleChildScrollView(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 480),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
+            builder: (ctx, constraints) {
+              final wide = constraints.maxWidth >= 760;
+              if (wide) {
+                return Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 48, vertical: 32),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1060),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.only(right: 64),
+                              child: _brandPanel(compact: false),
+                            ),
+                          ),
+                          SizedBox(width: 420, child: _connectCard()),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }
+              return SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: constraints.maxHeight - 48 > 0
+                        ? constraints.maxHeight - 48
+                        : 0,
+                  ),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 480),
                       child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const SizedBox(height: 24),
-                          StaggerIn(
-                            fx: _enterFx,
-                            interval: const Interval(0, 0.35,
-                                curve: Curves.easeOutCubic),
-                            child: Center(
-                              child: AnimatedBuilder(
-                                animation: _pulse,
-                                builder: (ctx, _) {
-                                  final t = _pulse.value;
-                                  return Container(
-                                    width: 92 + 26 * t,
-                                    height: 92 + 26 * t,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: Np4Colors.accent.withValues(
-                                            alpha: 0.28 * (1 - t)),
-                                        width: 1.4,
-                                      ),
-                                    ),
-                                    child: Center(
-                                      child: Container(
-                                        width: 92,
-                                        height: 92,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: Np4Colors.accentContainer,
-                                          border: Border.all(
-                                            color: Np4Colors.accent
-                                                .withValues(alpha: 0.35),
-                                            width: 1.2,
-                                          ),
-                                        ),
-                                        child: const Icon(Icons.shield_outlined,
-                                            size: 44, color: Np4Colors.accent),
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 24),
-                          StaggerIn(
-                            fx: _enterFx,
-                            interval: const Interval(0.18, 0.5,
-                                curve: Curves.easeOutCubic),
-                            child: const Text(
-                              'NP4 匿名聊天',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: Np4Colors.textPrimary,
-                                fontSize: 26,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.3,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          StaggerIn(
-                            fx: _enterFx,
-                            interval: const Interval(0.28, 0.6,
-                                curve: Curves.easeOutCubic),
-                            child: const Text(
-                              '定长 cell · 洋葱路由 · 批量混洗\n对方看到的只有一个词：anonymous',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: Np4Colors.textMuted,
-                                fontSize: 14,
-                                height: 1.6,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 32),
-                          StaggerIn(
-                            fx: _enterFx,
-                            interval: const Interval(0.4, 0.85,
-                                curve: Curves.easeOutCubic),
-                            child: Container(
-                              padding: const EdgeInsets.all(20),
-                              decoration: BoxDecoration(
-                                color: Np4Colors.surface,
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(color: Np4Colors.border),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const _FieldLabel('Bootstrap 节点'),
-                                  TextField(
-                                    controller: _bootstrapCtrl,
-                                    enabled: !_connecting,
-                                    style: const TextStyle(
-                                        fontSize: 13,
-                                        color: Np4Colors.textPrimary),
-                                    decoration: const InputDecoration(
-                                      hintText:
-                                          '/ip4/203.0.113.7/tcp/4000/p2p/12D3…',
-                                      prefixIcon: Icon(Icons.hub_outlined,
-                                          size: 20,
-                                          color: Np4Colors.textFaint),
-                                      prefixIconConstraints: BoxConstraints(
-                                          minWidth: 40, minHeight: 20),
-                                    ),
-                                  ),
-                                  const Padding(
-                                    padding: EdgeInsets.only(left: 4, top: 6),
-                                    child: Text(
-                                      '服务器上 ./bootstrap start 输出的地址；云服务器把内网 IP 换成公网 IP',
-                                      style: TextStyle(
-                                          color: Np4Colors.textFaint,
-                                          fontSize: 11.5),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 18),
-                                  const _FieldLabel('洋葱跳数'),
-                                  TextField(
-                                    controller: _hopsCtrl,
-                                    enabled: !_connecting,
-                                    keyboardType: TextInputType.number,
-                                    style: const TextStyle(
-                                        color: Np4Colors.textPrimary),
-                                    decoration: const InputDecoration(
-                                      prefixIcon: Icon(Icons.route_outlined,
-                                          size: 20, color: Np4Colors.textFaint),
-                                      prefixIconConstraints: BoxConstraints(
-                                          minWidth: 40, minHeight: 20),
-                                    ),
-                                  ),
-                                  const Padding(
-                                    padding: EdgeInsets.only(left: 4, top: 6),
-                                    child: Text(
-                                      '需 ≤ 在线 relay 数；bootstrap 兼任 relay 的单服务器部署用 1',
-                                      style: TextStyle(
-                                          color: Np4Colors.textFaint,
-                                          fontSize: 11.5),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 22),
-                                  FilledButton(
-                                    onPressed: _connecting ? null : _connect,
-                                    child: _connecting
-                                        ? const SizedBox(
-                                            width: 20,
-                                            height: 20,
-                                            child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                                color: Np4Colors.onAccent),
-                                          )
-                                        : const Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Text('进入匿名网络'),
-                                              SizedBox(width: 8),
-                                              Icon(Icons.arrow_forward_rounded,
-                                                  size: 18),
-                                            ],
-                                          ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          if (_status.isNotEmpty) ...[
-                            const SizedBox(height: 16),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                const SizedBox(
-                                  width: 12,
-                                  height: 12,
-                                  child: CircularProgressIndicator(
-                                      strokeWidth: 1.6,
-                                      color: Np4Colors.accent),
-                                ),
-                                const SizedBox(width: 8),
-                                Flexible(
-                                  child: Text(
-                                    _status,
-                                    style: const TextStyle(
-                                        color: Np4Colors.textMuted,
-                                        fontSize: 12.5),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                          const SizedBox(height: 28),
-                          StaggerIn(
-                            fx: _enterFx,
-                            interval: const Interval(0.55, 0.95,
-                                curve: Curves.easeOutCubic),
-                            child: const Text(
-                              '消息为尽力送达，对方离线即丢失；\n"已发送" 仅表示已进入匿名队列。',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                  color: Np4Colors.textFaint,
-                                  fontSize: 12,
-                                  height: 1.6),
-                            ),
-                          ),
+                          _brandPanel(compact: true),
+                          const SizedBox(height: 26),
+                          _connectCard(),
                           const SizedBox(height: 16),
+                          const _LocalNote(),
                         ],
                       ),
                     ),
                   ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ),
       ),
     );
   }
+
+  Widget _brandPanel({required bool compact}) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 60,
+          height: 60,
+          decoration: BoxDecoration(
+            color: Np4Colors.accentContainer,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: Np4Colors.accent.withValues(alpha: 0.30)),
+          ),
+          child: const Icon(Icons.shield_outlined,
+              size: 30, color: Np4Colors.accent),
+        ),
+        const SizedBox(height: 22),
+        const Text(
+          'PRIVATE MIXNET',
+          style: TextStyle(
+            color: Np4Colors.accent,
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1.5,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          'NP4 匿名聊天',
+          style: TextStyle(
+            color: Np4Colors.textPrimary,
+            fontSize: compact ? 28 : 34,
+            fontWeight: FontWeight.w700,
+            height: 1.18,
+            letterSpacing: -0.3,
+          ),
+        ),
+        const SizedBox(height: 12),
+        const Text(
+          '消息经洋葱路由与批量混洗，网络只看得到等长密文，看不到你在和谁说话。',
+          style: TextStyle(
+            color: Np4Colors.textMuted,
+            fontSize: 14.5,
+            height: 1.65,
+          ),
+        ),
+        if (!compact) ...[
+          const SizedBox(height: 28),
+          const _TrustFact(
+            icon: Icons.crop_square_rounded,
+            text: '定长 4096B cell · 链路包长恒定',
+          ),
+          const SizedBox(height: 12),
+          const _TrustFact(
+            icon: Icons.layers_outlined,
+            text: '逐跳洋葱加密 · 归属可验证',
+          ),
+          const SizedBox(height: 12),
+          const _TrustFact(
+            icon: Icons.shuffle_rounded,
+            text: '批量混洗 · 隐藏通信关系',
+          ),
+          const SizedBox(height: 30),
+          const _LocalNote(),
+        ],
+      ],
+    );
+  }
+
+  Widget _connectCard() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
+      decoration: BoxDecoration(
+        color: Np4Colors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Np4Colors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  '连接到网络',
+                  style: TextStyle(
+                    color: Np4Colors.textPrimary,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Np4Colors.accentContainer,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                      color: Np4Colors.accent.withValues(alpha: 0.22)),
+                ),
+                child: const Text(
+                  '身份仅存本机',
+                  style: TextStyle(
+                    color: Np4Colors.accent,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          const _FieldLabel('Bootstrap 节点'),
+          TextField(
+            key: const Key('bootstrap-field'),
+            controller: _bootstrapCtrl,
+            enabled: !_connecting,
+            style: const TextStyle(fontSize: 13, color: Np4Colors.textPrimary),
+            decoration: const InputDecoration(
+              hintText: '/ip4/203.0.113.7/tcp/4000/p2p/12D3KooW...',
+              prefixIcon: Icon(Icons.hub_outlined,
+                  size: 19, color: Np4Colors.textFaint),
+              prefixIconConstraints:
+                  BoxConstraints(minWidth: 40, minHeight: 20),
+            ),
+          ),
+          const SizedBox(height: 7),
+          const Padding(
+            padding: EdgeInsets.only(left: 3),
+            child: Text(
+              '填写服务器 ./bootstrap start 输出的地址；云服务器请使用公网 IP',
+              style: TextStyle(color: Np4Colors.textFaint, fontSize: 11.5),
+            ),
+          ),
+          const SizedBox(height: 18),
+          const _FieldLabel('洋葱跳数'),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              SizedBox(
+                width: 92,
+                child: TextField(
+                  key: const Key('hops-field'),
+                  controller: _hopsCtrl,
+                  enabled: !_connecting,
+                  keyboardType: TextInputType.number,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                      color: Np4Colors.textPrimary, fontSize: 13),
+                  decoration: const InputDecoration(
+                    contentPadding:
+                        EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Text(
+                  '单服务器保持 1；多 relay 可选 2–3',
+                  style: TextStyle(color: Np4Colors.textFaint, fontSize: 11.5),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 22),
+          FilledButton(
+            key: const Key('connect-button'),
+            onPressed: _connecting ? null : _connect,
+            child: _connecting
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Np4Colors.onAccent),
+                  )
+                : const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('进入匿名网络'),
+                      SizedBox(width: 8),
+                      Icon(Icons.arrow_forward_rounded, size: 18),
+                    ],
+                  ),
+          ),
+          if (_status.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                const SizedBox(
+                  width: 13,
+                  height: 13,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 1.8, color: Np4Colors.accent),
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    _status,
+                    style: const TextStyle(
+                        color: Np4Colors.textMuted, fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
-/// Small uppercase-feeling section label above each field.
+class _TrustFact extends StatelessWidget {
+  const _TrustFact({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 17, color: Np4Colors.accent),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            text,
+            style: const TextStyle(color: Np4Colors.textMuted, fontSize: 13),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _LocalNote extends StatelessWidget {
+  const _LocalNote();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(Icons.lock_outline_rounded, size: 13, color: Np4Colors.textFaint),
+        SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            '身份密钥只保存在本机 · 对方离线时消息会丢失',
+            style: TextStyle(color: Np4Colors.textFaint, fontSize: 11.5),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Small section label above each field.
 class _FieldLabel extends StatelessWidget {
   const _FieldLabel(this.text);
 
@@ -378,14 +439,13 @@ class _FieldLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(left: 4, bottom: 8),
+      padding: const EdgeInsets.only(left: 3, bottom: 7),
       child: Text(
         text,
         style: const TextStyle(
           color: Np4Colors.textMuted,
-          fontSize: 12.5,
+          fontSize: 12,
           fontWeight: FontWeight.w600,
-          letterSpacing: 0.4,
         ),
       ),
     );

@@ -40,9 +40,21 @@ NP4_BOOTSTRAP=/ip4/1.2.3.4/tcp/4000/p2p/12D3KooW... NP4_AUTOCONNECT=1 python mai
 |---|---|
 | `np4_bridge.py` | ctypes 绑定：四符号、JSON envelope、错误翻译、库查找 |
 | `np4_worker.py` | `QThread` 工作者：所有原生调用在此线程（UI 永不阻塞），25ms 轮询事件 → Qt 信号 |
-| `main.py` | 连接页 + 聊天页 UI（暗色设计系统 QSS、真聊天气泡、动效：窗口淡入/气泡展开入场/状态点呼吸） |
+| `main.py` | 连接页 + 聊天页 UI（暗色设计系统 QSS、空状态、联系人提示、身份复制、真聊天气泡） |
+| `tests/` | 无头 UI 行为测试（历史恢复/回执/校验/输入保持） |
 
-匿名语义与协议一致：`send` 走 mix 且硬失败，无静默直连回退；"已发送"仅表示进入匿名队列（端到端 ACK 是 [v2]）。
+匿名语义与协议一致：`send` 走 mix 且硬失败，无静默直连回退；
+发出后显示 **已进入匿名队列**，收到对方的验证回执后翻转为 **已送达 ✓✓**。
+
+## 测试
+
+```bash
+cd clients/pyqt
+QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
+```
+
+覆盖：重启后送达/验证状态恢复、迟到 ACK 关联、发送期间继续输入不被清空、
+非法 bootstrap / 跳数在发起原生连接前被拒绝。
 
 ## 调试与验收钩子
 

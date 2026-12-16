@@ -4,18 +4,19 @@ import 'package:flutter/material.dart';
 /// accent. One accent, quiet neutrals — a privacy tool should feel calm and
 /// precise, not decorated.
 class Np4Colors {
-  static const bg = Color(0xFF0A0F1C);
-  static const surface = Color(0xFF121A2C);
-  static const surfaceHigh = Color(0xFF1A2338);
-  static const border = Color(0xFF202C47);
+  static const bg = Color(0xFF080D18);
+  static const surface = Color(0xFF101827);
+  static const surfaceHigh = Color(0xFF172235);
+  static const surfaceElevated = Color(0xFF1D2A42);
+  static const border = Color(0xFF25344D);
 
   static const accent = Color(0xFF34D399);
-  static const accentContainer = Color(0xFF12301F);
-  static const onAccent = Color(0xFF052018);
+  static const accentContainer = Color(0xFF102C21);
+  static const onAccent = Color(0xFF041A13);
 
-  static const textPrimary = Color(0xFFE9EDF5);
-  static const textMuted = Color(0xFF8B94AB);
-  static const textFaint = Color(0xFF5A6378);
+  static const textPrimary = Color(0xFFF1F4FA);
+  static const textMuted = Color(0xFFA4AEC2);
+  static const textFaint = Color(0xFF7C889E);
 
   static const warn = Color(0xFFF3B94D);
   static const warnContainer = Color(0xFF322913);
@@ -33,6 +34,8 @@ ThemeData buildNp4Theme() {
     onSurface: Np4Colors.textPrimary,
     surfaceContainerHighest: Np4Colors.surfaceHigh,
     onSurfaceVariant: Np4Colors.textMuted,
+    outline: Np4Colors.border,
+    outlineVariant: Np4Colors.border,
     error: Np4Colors.danger,
   );
 
@@ -40,18 +43,23 @@ ThemeData buildNp4Theme() {
     useMaterial3: true,
     colorScheme: scheme,
     scaffoldBackgroundColor: Np4Colors.bg,
-    fontFamilyFallback: const ['PingFang SC', 'Noto Sans SC', 'Microsoft YaHei'],
+    fontFamilyFallback: const [
+      'PingFang SC',
+      'Noto Sans SC',
+      'Microsoft YaHei'
+    ],
   );
 
   return base.copyWith(
     appBarTheme: const AppBarTheme(
-      backgroundColor: Np4Colors.bg,
+      backgroundColor: Np4Colors.surface,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
+      scrolledUnderElevation: 0,
       centerTitle: false,
       titleTextStyle: TextStyle(
         color: Np4Colors.textPrimary,
-        fontSize: 18,
+        fontSize: 16,
         fontWeight: FontWeight.w600,
       ),
     ),
@@ -63,26 +71,41 @@ ThemeData buildNp4Theme() {
       helperStyle: const TextStyle(color: Np4Colors.textFaint, fontSize: 11.5),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         borderSide: const BorderSide(color: Np4Colors.border),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         borderSide: const BorderSide(color: Np4Colors.border),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         borderSide: const BorderSide(color: Np4Colors.accent, width: 1.4),
+      ),
+      disabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: Np4Colors.border),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         backgroundColor: Np4Colors.accent,
         foregroundColor: Np4Colors.onAccent,
-        minimumSize: const Size.fromHeight(52),
-        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        disabledBackgroundColor: Np4Colors.surfaceHigh,
+        disabledForegroundColor: Np4Colors.textFaint,
+        minimumSize: const Size.fromHeight(50),
+        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
       ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: Np4Colors.accent,
+        textStyle: const TextStyle(fontWeight: FontWeight.w600),
+      ),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(foregroundColor: Np4Colors.textMuted),
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: Np4Colors.surface,

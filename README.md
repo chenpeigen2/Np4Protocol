@@ -111,6 +111,13 @@ go test ./pkg/np4/            # ~180s 重量级集成测试（重大并发改动
                               #  跑一次 go test -race ./pkg/np4/ 全量审计，约 3.5 分钟）
 ```
 
+客户端矩阵：
+
+```bash
+(cd clients/flutter && flutter analyze && flutter test)
+(cd clients/pyqt && QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v)
+```
+
 整套矩阵由 CI（`.github/workflows/ci.yml`）在每个 push/PR 上自动执行。
 注意：`TestMDNSDiscovery` 在 macOS 偶发超时（组播抖动，失败先单独重跑）；
 Android 构建必须加 `-ldflags="-checklinkname=0"`（build_native.sh 已带）。
