@@ -18,7 +18,7 @@ Np4Protocol is a Mixnet-based anonymous communication protocol designed for meta
 - Cover traffic 只 flatten 发送侧速率，不防 GPA 时序关联（威胁模型声明的边界）。
 - 前向保密窗口 = 7 天保留期：超过 7 天前录制的流量在密钥文件泄露后不可解，但**主密钥（peer ID）本身不轮换**——针对主密钥的主动持久攻击者仍可冒充未来流量（无 post-compromise security）。
 - 开放准入模式（无 --allowlist）下无抗 Sybil：攻击者可注册大量 relay 吸路径。
-- Replay 防线依赖内存缓存（eph_pub LRU 100k + msg_id 去重 100k）：重启清零、淘汰后窗口重开；去重保证不重复投递，残余风险为容量挤占，评估低危（2026-10-01 审查备案）。
+- Replay 防线依赖内存缓存（eph_pub 固定 100k FIFO + msg_id 去重 100k）：重启清零、淘汰后窗口重开；去重保证不重复投递，残余风险为容量挤占，评估低危（2026-10-01 审查备案）。
 
 **已度量的基线**（`TestMiddleRelayUnlinkability` +
 `TestCoverTrafficDilutesTimingCorrelation`，60 条流，6 客户端，中间 relay
@@ -126,7 +126,7 @@ layer_ciphertext = eph_pub(32) ‖ nonce(12) ‖ ChaCha20-Poly1305(flag ‖ rout
 - **定长 slot**：发送方和每个 relay 都将包 re-pad 到 `WireSize`。外部观察者只见恒定尺寸恒定节奏的流量，内容大小和路径长度均不可见。
 - **clen 前缀**：暴露剩余深度给 relay——但明文 TTL 已暴露同样信息（威胁模型已声明 relay 可知剩余深度），不新增泄露面。
 - **TTL**：明文逐跳递减，归零即丢弃（防恶意构造的无限循环 DoS）。`MaxInitialTTL = 25`。
-- **Replay**：relay 记录已见 `eph_pub`（LRU 上限 100k 条 ≈ 3.2MB），重复即丢弃；`msg_id` 去重是端到端兜底。只在解密成功后才计入缓存，垃圾洪泛无法驱逐合法条目。
+- **Replay**：relay 记录已见 `eph_pub`（固定容量 100k 条 FIFO ≈ 3.2MB），重复即丢弃；`msg_id` 去重是端到端兜底。只在解密成功后才计入缓存，垃圾洪泛无法驱逐合法条目。
 - **降级语义**：`Send` 永不静默 fallback 到 direct；`SendDirect` 是显式 API（CLI `--insecure`）。
 
 ## Key 记录（DHT）v2
@@ -172,7 +172,7 @@ v1 仅使用 `TypeAsync`（mix 送达）与 direct JSON 消息（`--insecure`）
 | WireSize | 8192 B | 协议常量（链路上恒定包尺寸） |
 | 入口 batch | 10 条 / 500 ms | 发送端 |
 | relay batch | 10 条 / 200 ms | 每个中间 relay |
-| relay replay 缓存 | 100k 条 LRU | ~3.2 MB |
+| relay replay 缓存 | 100k 条 FIFO | ~3.2 MB |
 | cover traffic | Poisson 0.5 cell/s/节点 | 生产入口默认；`--dummy-rate` 可调，0=关 |
 | flush 并发上限 | 64 | 反压而非无限 goroutine |
 

@@ -7,7 +7,7 @@
 ## 核心特性
 
 - **元数据保护**：定长 4096B cell + 恒定 8192B wire 包，外部观察者只见恒定尺寸、恒定节奏的流量。
-- **洋葱加密**：X25519 + HKDF-SHA256 + ChaCha20-Poly1305，逐跳剥离；TTL 逐跳递减防循环 DoS；eph_pub LRU 缓存防重放。
+- **洋葱加密**：X25519 + HKDF-SHA256 + ChaCha20-Poly1305，逐跳剥离；TTL 逐跳递减防循环 DoS；eph_pub FIFO 缓存防重放。
 - **混洗（Mix）**：发送端 10 条 / 500ms，中间 relay 10 条 / 200ms 批量混洗。已度量基线：中间 relay 时序关联攻击 precision 0.37（= chance 0.37±0.08）；**叠加 cover traffic 后 0.12——低于随机猜测**（dummy 密集时攻击者系统性配错），真实消息零丢失。
 - **可否认的 sender-auth**：pairwise ECDH → HMAC-128 标签；接收端遍历联系人常量时间比对，验证通过标 `Verified=true`，未验证消息照常投递并显示显式徽标（不静默丢弃）。
 - **威胁模型**：对抗**主动 relay**（重放/篡改/说谎/拒绝转发）；网络观察者保持被动（不防 GPA 全局时序分析）。已知边界与 [v2] 规划见 spec。
@@ -131,7 +131,7 @@ Android 构建必须加 `-ldflags="-checklinkname=0"`（build_native.sh 已带�
 | 最大 content | 4061 B | 更大内容 [v2] 分块 |
 | 入口 batch | 10 条 / 500 ms | 发送端 |
 | relay batch | 10 条 / 200 ms | 中间 relay |
-| replay 缓存 | 100k 条 LRU | ~3.2 MB |
+| replay 缓存 | 100k 条 FIFO | ~3.2 MB |
 | `MaxInitialTTL` | 25 | 防无限循环；入站 >25 即判伪造丢弃 |
 | 延迟预算 | ≈ 1.1 s | 最坏 500ms + 3×200ms |
 | cover traffic | 0.5 cell/s/节点 | Poisson；`--dummy-rate` 可调 |
