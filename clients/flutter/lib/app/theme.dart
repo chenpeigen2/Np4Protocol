@@ -143,6 +143,18 @@ ThemeData buildNp4Theme() {
       ),
       showDragHandle: true,
     ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: Np4Colors.surface,
+      surfaceTintColor: Colors.transparent,
+      textStyle: const TextStyle(
+        color: Np4Colors.textPrimary,
+        fontSize: 13.5,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: Np4Colors.border),
+      ),
+    ),
     dividerTheme: const DividerThemeData(color: Np4Colors.border, thickness: 1),
   );
 }

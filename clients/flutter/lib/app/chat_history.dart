@@ -86,6 +86,16 @@ class ChatHistory {
     }
   }
 
+  /// Deletes the persisted conversation file.
+  void clear() {
+    try {
+      final file = File(path);
+      if (file.existsSync()) file.deleteSync();
+    } catch (e) {
+      // History deletion failures are non-fatal.
+    }
+  }
+
   /// Appends one entry, trimming the file to the most recent [limit].
   void append(Map<String, dynamic> entry) {
     try {

@@ -118,6 +118,58 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets('clear history menu asks for confirmation then empties chat',
+      (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('np4-chat-clear-');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final historyPath = '${tmp.path}/id.chatlog';
+    final history = ChatHistory(historyPath);
+    history.append({
+      'mine': false,
+      'sender': 'anonymous',
+      'verified': false,
+      'content': '旧消息',
+      'ts': '2025-12-30T10:00:00.000',
+    });
+    final transport = _AckTransport();
+    final client = await tester.runAsync(() => Np4Client.connect(
+          const Np4Config(
+            identityPath: '/tmp/id',
+            bootstrap: '/ip4/127.0.0.1/tcp/4000/p2p/x',
+          ),
+          transport: transport,
+        ));
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildNp4Theme(),
+      home: ChatScreen(
+        client: client!,
+        bootstrap: '/ip4/127.0.0.1/tcp/4000/p2p/x',
+        historyPath: historyPath,
+      ),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('旧消息'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清空聊天记录'));
+    await tester.pumpAndSettle();
+    expect(find.text('清空聊天记录？'), findsOneWidget);
+    await tester.tap(find.text('清空'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('旧消息'), findsNothing);
+    expect(find.text('开始一段匿名对话'), findsOneWidget);
+    expect(File(historyPath).existsSync(), isFalse);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
   testWidgets('history renders date dividers between different days',
       (tester) async {
     final tmp = Directory.systemTemp.createTempSync('np4-chat-dates-');

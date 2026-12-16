@@ -54,8 +54,8 @@ QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
 ```
 
 覆盖：重启后送达/验证状态恢复、迟到 ACK 关联、跨天日期分隔与完整时间持久化、
-发送中防重复/行内错误/未知目的地确认、发送期间继续输入不被清空、
-非法 bootstrap / 跳数在发起原生连接前被拒绝。
+清空记录与迟到 ACK、发送中防重复/行内错误/未知目的地确认、窄窗口无横向溢出、
+发送期间继续输入不被清空、非法 bootstrap / 跳数在发起原生连接前被拒绝。
 
 ## 调试与验收钩子
 
@@ -67,8 +67,10 @@ QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
 ## 聊天记录持久化
 
 会话消息保存在身份文件旁（`<identity>.chatlog`，JSONL，保留最近 500 条），
-重启后自动恢复显示。**明文存储**：能读到身份文件的人本来就能读你的聊天
-记录——需要抹除痕迹时直接删除 `.chatlog` 文件即可。
+重启后自动恢复显示；跨天消息显示日期分隔。**明文存储**：能读到身份文件的人
+本来就能读你的聊天记录——聊天页右上角「清空记录」可在确认后直接删除该文件。
+
+聊天页在窄窗口下也不会出现横向滚动条，气泡会自动限制在可视区域内。
 
 聊天输入框 **Ctrl+Enter** 直接发送（普通 Enter 换行）。品牌图标由
 `clients/tools/gen_icon.py` 生成（`assets/icon.png`，窗口/任务栏/Dock 共用）。

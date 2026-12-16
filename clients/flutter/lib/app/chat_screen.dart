@@ -448,6 +448,37 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  Future<void> _confirmClearHistory() async {
+    if (_sending) {
+      _toast('消息发送中，请稍后再清空');
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('清空聊天记录？'),
+        content: const Text(
+          '只删除本机保存的消息，不会影响身份或对方。此操作无法撤销。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Np4Colors.danger),
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: const Text('清空'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    _history?.clear();
+    setState(() => _messages.clear());
+    _toast('聊天记录已清空');
+  }
+
   void _showIdentitySheet() {
     showModalBottomSheet<void>(
       context: context,
@@ -938,6 +969,31 @@ class _ChatScreenState extends State<ChatScreen> {
             color: Np4Colors.textMuted,
             tooltip: '我的 Peer ID',
             onPressed: _showIdentitySheet,
+          ),
+          PopupMenuButton<String>(
+            tooltip: '更多',
+            icon: const Icon(Icons.more_vert_rounded, size: 21),
+            color: Np4Colors.textMuted,
+            onSelected: (value) {
+              if (value == 'clear') _confirmClearHistory();
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem<String>(
+                value: 'clear',
+                enabled: !_sending,
+                child: const Row(
+                  children: [
+                    Icon(Icons.delete_sweep_outlined,
+                        size: 18, color: Np4Colors.danger),
+                    SizedBox(width: 10),
+                    Text(
+                      '清空聊天记录',
+                      style: TextStyle(color: Np4Colors.danger, fontSize: 13.5),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
           const SizedBox(width: 4),
         ],

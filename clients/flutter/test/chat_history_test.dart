@@ -49,6 +49,23 @@ void main() {
     expect(entries.single['delivered'], isTrue);
   });
 
+  test('clear removes the persisted history file', () {
+    final file = File('${tmp.path}/id.chatlog');
+    final history = ChatHistory(file.path);
+    history.append({
+      'mine': true,
+      'content': 'hello',
+      'ts': '2026-01-01T12:00:00.000',
+      'msg_id': 'm1',
+    });
+    expect(file.existsSync(), isTrue);
+
+    history.clear();
+
+    expect(file.existsSync(), isFalse);
+    expect(history.load(), isEmpty);
+  });
+
   test('markDelivered ignores unknown msg ids', () {
     final history = ChatHistory('${tmp.path}/id.chatlog');
     history.append({

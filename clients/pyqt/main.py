@@ -680,18 +680,29 @@ class ChatPage(QWidget):
         heading.addLayout(status_row)
         header_layout.addLayout(heading, 1)
 
+        actions = QHBoxLayout()
+        actions.setSpacing(6)
         self._copy_btn = QPushButton("复制我的 ID")
         self._copy_btn.setObjectName("ghost")
         self._copy_btn.setToolTip(peer_id)
         self._copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._copy_btn.clicked.connect(self._copy_identity)
-        header_layout.addWidget(self._copy_btn)
+        actions.addWidget(self._copy_btn)
+        self._clear_btn = QPushButton("清空记录")
+        self._clear_btn.setObjectName("ghost")
+        self._clear_btn.setToolTip("删除本机保存的聊天记录")
+        self._clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._clear_btn.clicked.connect(self._on_clear_history_clicked)
+        actions.addWidget(self._clear_btn)
+        header_layout.addLayout(actions)
         layout.addWidget(header)
 
         self.messages = QListWidget()
         self.messages.setWordWrap(True)
         self.messages.setSelectionMode(QListWidget.SelectionMode.NoSelection)
         self.messages.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
+        self.messages.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._empty = self._build_empty_state()
         self.message_stack = QStackedWidget()
         self.message_stack.addWidget(self._empty)
@@ -807,6 +818,7 @@ class ChatPage(QWidget):
         self._send_pending = pending
         self.send_btn.setEnabled(not pending)
         self.send_btn.setText("发送中" if pending else "发送")
+        self._clear_btn.setEnabled(not pending)
 
     def _finish_send(self) -> None:
         self._set_send_pending(False)
@@ -833,6 +845,37 @@ class ChatPage(QWidget):
         box.setDefaultButton(cancel)
         box.exec()
         return box.clickedButton() is send
+
+    def _confirm_clear_history(self) -> bool:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("清空聊天记录")
+        box.setText("清空本机聊天记录？")
+        box.setInformativeText(
+            "只删除本机保存的消息，不会影响身份或对方。此操作无法撤销。"
+        )
+        cancel = box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        clear = box.addButton("清空", QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(cancel)
+        box.exec()
+        return box.clickedButton() is clear
+
+    def _on_clear_history_clicked(self) -> None:
+        if self._confirm_clear_history():
+            self.clear_history()
+
+    def clear_history(self) -> None:
+        self.messages.clear()
+        self._tracked.clear()
+        self._last_date = None
+        self._finish_send()
+        self.message_stack.setCurrentWidget(self._empty)
+        if self._history_path is not None:
+            try:
+                if self._history_path.exists():
+                    self._history_path.unlink()
+            except OSError as e:
+                print(f"[np4] chat history clear failed: {e}", flush=True)
 
     def _emit_send(self) -> None:
         if self._send_pending:
@@ -891,8 +934,9 @@ class ChatPage(QWidget):
         item = QListWidgetItem()
         divider.adjustSize()
         hint = divider.sizeHint()
-        width = max(self.messages.viewport().width(), 360)
-        item.setSizeHint(QSize(width, max(hint.height(), 28)))
+        # Keep the width hint modest: QListWidget stretches item widgets to the
+        # viewport, while an oversized hint creates a horizontal scrollbar.
+        item.setSizeHint(QSize(360, max(hint.height(), 28)))
         self.messages.addItem(item)
         self.messages.setItemWidget(item, divider)
 
@@ -908,10 +952,8 @@ class ChatPage(QWidget):
         item = QListWidgetItem()
         self.messages.addItem(item)
         self.messages.setItemWidget(item, row)
-        width = max(self.messages.viewport().width(), 360)
         row.adjustSize()
-        hint = row.sizeHint()
-        item.setSizeHint(QSize(width, 24))
+        item.setSizeHint(QSize(360, 24))
         self._show_messages()
         self.messages.scrollToBottom()
         # Entrance: the bubble expands into place (geometry-only motion).
@@ -1020,7 +1062,8 @@ class ChatPage(QWidget):
         self._mark_history_delivered(msg_id)
 
     def _mark_history_delivered(self, msg_id: str) -> None:
-        if self._history_path is None or not msg_id:
+        if (self._history_path is None or not msg_id
+                or not self._history_path.exists()):
             return
         try:
             entries = []

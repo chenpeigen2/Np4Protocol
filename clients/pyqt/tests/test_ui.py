@@ -15,7 +15,7 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtWidgets import QApplication, QLabel  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QLabel, QPushButton  # noqa: E402
 
 import main  # noqa: E402
 
@@ -102,6 +102,58 @@ class ChatHistoryUiTest(unittest.TestCase):
         entry = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
         parsed = datetime.fromisoformat(entry["ts"])
         self.assertEqual(parsed.date(), datetime.now().date())
+
+    def test_clear_history_removes_file_and_returns_to_empty_state(self) -> None:
+        path = self._write_history([
+            {
+                "mine": True,
+                "content": "旧消息",
+                "origin": "我 · 已送达 ✓✓",
+                "ts": "2025-12-30T10:00:00",
+                "msg_id": "m1",
+                "delivered": True,
+            }
+        ])
+        page = main.ChatPage("peer-id", history_path=path)
+        page.resize(720, 600)
+        page.show()
+        self.addCleanup(page.close)
+        buttons = [
+            b for b in page.findChildren(QPushButton)
+            if b.text() == "清空记录"
+        ]
+        self.assertEqual(len(buttons), 1)
+        page._confirm_clear_history = lambda: True
+        buttons[0].click()
+        self.assertEqual(page.messages.count(), 0)
+        self.assertIsNot(page.message_stack.currentWidget(), page.messages)
+        self.assertFalse(path.exists())
+        # A late ack after clearing must not resurrect the deleted log.
+        page.mark_delivered("m1")
+        self.assertFalse(path.exists())
+
+    def test_narrow_window_avoids_horizontal_overflow(self) -> None:
+        path = self._write_history([
+            {
+                "mine": True,
+                "content": "这是一条足够长的消息，用来验证窄窗口下气泡不会把列表撑出横向滚动条。",
+                "origin": "我 · 已进入匿名队列",
+                "ts": "2025-12-30T10:00:00",
+                "msg_id": "m1",
+                "delivered": True,
+            }
+        ])
+        page = main.ChatPage("peer-id", history_path=path)
+        page.resize(600, 600)
+        page.show()
+        self.addCleanup(page.close)
+        QApplication.processEvents()
+        self.assertEqual(page.messages.horizontalScrollBar().maximum(), 0)
+        viewport_width = page.messages.viewport().width()
+        for i in range(page.messages.count()):
+            widget = page.messages.itemWidget(page.messages.item(i))
+            if widget is not None:
+                self.assertLessEqual(widget.width(), viewport_width)
 
     def test_history_restores_outgoing_tracking_for_late_ack(self) -> None:
         path = self._write_history([
