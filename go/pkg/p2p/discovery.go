@@ -12,8 +12,8 @@ import (
 
 	ds "github.com/ipfs/go-datastore"
 	dht "github.com/libp2p/go-libp2p-kad-dht"
-	record "github.com/libp2p/go-libp2p-record"
 	"github.com/libp2p/go-libp2p-kad-dht/records"
+	record "github.com/libp2p/go-libp2p-record"
 	"github.com/libp2p/go-libp2p/core/discovery"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -96,7 +96,26 @@ func (v np4Validator) Select(key string, values [][]byte) (int, error) {
 	if len(values) == 0 {
 		return 0, errors.New("np4: no values to select")
 	}
-	return 0, nil
+	raw, err := base32.StdEncoding.DecodeString(key[strings.LastIndexByte(key, '/')+1:])
+	if err != nil {
+		return 0, fmt.Errorf("np4: key is not valid base32: %w", err)
+	}
+	pid := peer.ID(raw)
+	best := -1
+	var bestBucket int64
+	for i, value := range values {
+		_, bucket, err := pathsel.ParseRotationRecordInfo(pid, value)
+		if err != nil {
+			continue // malformed/forged values cannot shadow a valid record
+		}
+		if best < 0 || bucket > bestBucket {
+			best, bestBucket = i, bucket
+		}
+	}
+	if best < 0 {
+		return 0, errors.New("np4: no valid rotation record to select")
+	}
+	return best, nil
 }
 
 // providerRecordValidity bounds how long rendezvous provider records live on

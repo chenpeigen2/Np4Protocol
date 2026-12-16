@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"Np4Protocol/go/pkg/auth"
@@ -66,6 +67,11 @@ const (
 	// Replay window (~3.2 MB of 32-byte keys) and end-to-end message dedup.
 	replayCacheCapacity = 100_000
 	seenMsgCapacity     = 100_000
+
+	// maxContacts bounds the sender-verification cache under open-admission
+	// identity churn. Entries untouched for identity.RetentionWindow are
+	// pruned; oldest-seen entries are evicted first if still over cap.
+	maxContacts = 4096
 
 	// Discovery record TTLs. Short on purpose: a killed node's record must
 	// expire quickly so peer/relay lists reflect live nodes instead of
@@ -139,22 +145,24 @@ type Node struct {
 	replay      *seenCache    // ephemeral onion keys seen by this node (anti-replay)
 	seenMsg     *seenCache    // end-to-end msg_id dedup
 	dispatchSem chan struct{} // semaphore bounding flush goroutines
+	inflight    int64         // dispatch goroutines not yet finished (atomic)
 
 	limiter       *relayLimiter // per-peer onion ingress rate limit; nil = unlimited
 	directLimiter *relayLimiter // per-peer direct ingress budget (always on unless disabled)
 
 	contactMu   sync.RWMutex
-	contacts    map[peer.ID][]byte // verified-binding published ECDH keys, for sender verification
-	contactTick time.Duration      // negative = manual refresh only
-	dummyRate   float64            // cover-traffic mean cells/s; <=0 = off
+	contacts    map[peer.ID][]byte    // verified-binding published ECDH keys, for sender verification
+	contactSeen map[peer.ID]time.Time // last verified snapshot time, for bounded retention
+	contactTick time.Duration         // negative = manual refresh only
+	dummyRate   float64               // cover-traffic mean cells/s; <=0 = off
 
 	// Delivery receipts (end-to-end ACK). pending holds msg_ids of sent
 	// text cells awaiting an ack; onAck fires when a VERIFIED ack names one.
-	ackMu    sync.Mutex
-	pending  map[string]peer.ID // msg_id hex → destination
-	pendOrd  []string           // insertion order for bounded eviction
-	onAckMu  sync.RWMutex
-	onAck    func(msgID []byte, from peer.ID)
+	ackMu   sync.Mutex
+	pending map[string]peer.ID // msg_id hex → destination
+	pendOrd []string           // insertion order for bounded eviction
+	onAckMu sync.RWMutex
+	onAck   func(msgID []byte, from peer.ID)
 
 	evMu      sync.RWMutex
 	evHandler func(LinkEvent)
@@ -369,6 +377,7 @@ func NewNode(port int, opts ...Option) (*Node, error) {
 		seenMsg:     newSeenCache(seenMsgCapacity),
 		dispatchSem: make(chan struct{}, maxFlushConcurrency),
 		contacts:    make(map[peer.ID][]byte),
+		contactSeen: make(map[peer.ID]time.Time),
 		pending:     make(map[string]peer.ID),
 		ctx:         ctx,
 		cancel:      cancel,
@@ -690,10 +699,14 @@ func (n *Node) SendDirect(dest peer.ID, content []byte) error {
 // CLI one-shot commands need this: without it the process exits before the
 // 500ms flush timer fires and the queued packet dies with the process.
 func (n *Node) WaitFlushed(ctx context.Context) error {
-	ticker := time.NewTicker(100 * time.Millisecond)
+	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if n.mix.Pending() == 0 {
+		// Pending() locks the mix mutex, which flushLocked holds until every
+		// batch item has been handed to dispatch (and its inflight counter
+		// incremented). Waiting for inflight == 0 then guarantees the stream
+		// write actually finished, not merely that the buffer was detached.
+		if n.mix.Pending() == 0 && atomic.LoadInt64(&n.inflight) == 0 {
 			return nil
 		}
 		select {
@@ -753,8 +766,12 @@ func (n *Node) flushRelayBatch(batch []*relayPacket) {
 // engine rather than unbounded goroutine/stream growth.
 func (n *Node) dispatch(fn func()) {
 	n.dispatchSem <- struct{}{}
+	atomic.AddInt64(&n.inflight, 1)
 	go func() {
-		defer func() { <-n.dispatchSem }()
+		defer func() {
+			atomic.AddInt64(&n.inflight, -1)
+			<-n.dispatchSem
+		}()
 		fn()
 	}()
 }
@@ -815,11 +832,9 @@ func (n *Node) handleOnionStream(s network.Stream) {
 		fmt.Fprintf(os.Stderr, "[np4] ingress rate limited: %s\n", s.Conn().RemotePeer())
 		return
 	}
-	// Wire packets are exactly WireSize by protocol; the tight read cap
-	// keeps an overlong length prefix from allocating 1MB per stream before
-	// the size check can reject it (allocation-amplification guard — matters
-	// most on clients, which run no ingress limiter).
-	data, err := p2p.ReadMsgCap(s, 2*onion.WireSize)
+	// Wire packets are exactly WireSize by protocol; reject a longer length
+	// prefix before allocating or blocking on a single extra byte.
+	data, err := p2p.ReadMsgCap(s, onion.WireSize)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[np4] onion read: %v\n", err)
 		return
@@ -1154,22 +1169,67 @@ func (n *Node) FindPeers(ctx context.Context, rendezvous string) (<-chan peer.Ad
 	return p2p.FindPeers(ctx, n.dht, rendezvous)
 }
 
-// RefreshContacts rebuilds the sender-verification cache: every key-verified
-// peer from ListPeers with its published ECDH key. The background loop calls
-// this every contactTick; tests and embedding UIs may call it manually.
+// RefreshContacts merges the current key-verified peer snapshot into the
+// sender-verification cache. A transient empty/bounded discovery miss must
+// not wipe previously verified contacts (which would silently downgrade
+// known senders to unverified until rediscovery), so refreshes are additive;
+// fresh keys replace old ones and stale entries age out after
+// identity.RetentionWindow. The background loop calls this every contactTick;
+// tests and embedding UIs may call it manually.
 func (n *Node) RefreshContacts(ctx context.Context) error {
 	peers, err := n.ListPeers(ctx)
 	if err != nil {
 		return err
 	}
-	m := make(map[peer.ID][]byte, len(peers))
-	for _, p := range peers {
-		m[p.ID] = p.ECDHPub
-	}
-	n.contactMu.Lock()
-	n.contacts = m
-	n.contactMu.Unlock()
+	n.mergeContacts(peers, time.Now())
 	return nil
+}
+
+func (n *Node) mergeContacts(peers []pathsel.PeerInfo, now time.Time) {
+	n.contactMu.Lock()
+	defer n.contactMu.Unlock()
+	if n.contacts == nil {
+		n.contacts = make(map[peer.ID][]byte)
+	}
+	if n.contactSeen == nil {
+		n.contactSeen = make(map[peer.ID]time.Time)
+	}
+	for _, p := range peers {
+		if p.ID == "" || len(p.ECDHPub) == 0 {
+			continue
+		}
+		if _, exists := n.contacts[p.ID]; !exists && len(n.contacts) >= maxContacts {
+			n.evictOldestContactLocked()
+		}
+		n.contacts[p.ID] = append([]byte(nil), p.ECDHPub...)
+		n.contactSeen[p.ID] = now
+	}
+	cutoff := now.Add(-identity.RetentionWindow)
+	for pid, seen := range n.contactSeen {
+		if seen.Before(cutoff) {
+			delete(n.contacts, pid)
+			delete(n.contactSeen, pid)
+		}
+	}
+	for len(n.contacts) > maxContacts {
+		n.evictOldestContactLocked()
+	}
+}
+
+func (n *Node) evictOldestContactLocked() {
+	var oldest peer.ID
+	var oldestAt time.Time
+	first := true
+	for pid := range n.contacts {
+		seen := n.contactSeen[pid]
+		if first || seen.Before(oldestAt) {
+			oldest, oldestAt, first = pid, seen, false
+		}
+	}
+	if !first {
+		delete(n.contacts, oldest)
+		delete(n.contactSeen, oldest)
+	}
 }
 
 // contactRefreshLoop keeps the verification cache warm until the node stops.

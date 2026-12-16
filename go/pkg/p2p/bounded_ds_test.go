@@ -88,6 +88,36 @@ func TestBoundedDatastoreBatch(t *testing.T) {
 	}
 }
 
+// TestBoundedDatastoreBatchDeleteReleasesCapacity pins count accounting for
+// deletes that arrive through a batch: a delete must free a slot exactly like
+// the single-key Delete path, or an empty store stays "full" forever.
+func TestBoundedDatastoreBatchDeleteReleasesCapacity(t *testing.T) {
+	b := newBoundedDatastore(ds.NewMapDatastore())
+	ctx := context.Background()
+	key := ds.NewKey("doomed")
+	if err := b.inner.Put(ctx, key, []byte("value")); err != nil {
+		t.Fatalf("seed put: %v", err)
+	}
+	b.count = maxDHTRecords // simulate a full store holding this key
+
+	batch, err := b.Batch(ctx)
+	if err != nil {
+		t.Fatalf("Batch: %v", err)
+	}
+	if err := batch.Delete(ctx, key); err != nil {
+		t.Fatalf("batch delete: %v", err)
+	}
+	if err := batch.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if b.count != maxDHTRecords-1 {
+		t.Fatalf("count after batch delete = %d, want %d", b.count, maxDHTRecords-1)
+	}
+	if err := b.Put(ctx, ds.NewKey("new"), []byte("x")); err != nil {
+		t.Fatalf("put after batch delete rejected: %v", err)
+	}
+}
+
 func countResults(r dsq.Results) int {
 	n := 0
 	for {

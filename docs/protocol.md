@@ -69,6 +69,7 @@ msg_id (16B) ‖ type (1B) ‖ tag (16B) ‖ content_len (2B, big-endian) ‖ co
 - `tag`：sender-auth 标签（见「消息认证」）；dummy cell 全零。
 - 最大 content = **4061 字节**；更大内容 **[v2]** 分块协议。
 - 真实长度/类型/标签只编码在信封内部（随洋葱最内层加密）；外层任何尺寸差必须为零。
+- 未知 `type`（非 `0x00`/`0x01`/`0x02`）在打开 cell 时按 `ErrInvalidCell` 拒绝，不进入消息总线。
 
 ## 消息认证 **[must]**
 
@@ -89,8 +90,9 @@ msg_id (16B) ‖ type (1B) ‖ tag (16B) ‖ content_len (2B, big-endian) ‖ co
 
 九轮安全审查（2026-10）落地的防御，全部带回归测试：
 
-- **读取上界**：onion 流读取以 `2×WireSize` 为界——超长长度前缀在
-  4 字节头即被拒，永不按声明值分配内存（分配放大防护）。
+- **读取上界**：onion 流读取严格以 `WireSize` 为界——超长长度前缀在
+  4 字节头即被拒，既不分配内存也不等待正文；随后 `Unwrap` 仍要求精确
+  `WireSize`（分配与阻塞放大防护）。
 - **入站 TTL 上界**：入站包 `ttl > MaxInitialTTL(25)` 即判伪造丢弃
   （合法发送端 ≤24 且逐跳递减），封死单包环路放大。
 - **发现候选上限**：rendezvous 遍历每调用最多 64 个候选（每个候选
@@ -101,6 +103,9 @@ msg_id (16B) ‖ type (1B) ‖ tag (16B) ‖ content_len (2B, big-endian) ‖ co
 - **入口预算**：relay 默认 10 cell/s（burst 50，`--relay-rate`），
   客户端/np4cli 默认 100/s（burst 200，`--ingress-rate`），
   direct 协议 5 msg/s（burst 20）——全部 per-peer 令牌桶。
+- **联系人验证缓存**：`RefreshContacts` 合并最新已验证 peer key，而不是用
+  一次发现快照覆盖整表——空/受限发现不会让已知联系人退化为未验证；
+  7 天未刷新淘汰，总量上限 4096（最旧优先）。
 - **direct 协议加固**：严格 `DestID == 自身`（拒绝空目标广播注入）、
   线路字段不信任（`Verified` 强制 false、消息按协议认可字段重建，
   `SessionKey` 等遗留槽位永不透传）——direct 无鉴权，消息恒为
@@ -134,6 +139,8 @@ layer_ciphertext = eph_pub(32) ‖ nonce(12) ‖ ChaCha20-Poly1305(flag ‖ rout
 - `x25519_pub`：**当前轮换桶的 X25519 子密钥**（见「密钥轮换」），发送端直接用于洋葱末跳与 sender-auth tag。
 - `sig`：主私钥对 `"np4-rotation-v1" ‖ bucket ‖ x25519_pub` 的 Ed25519 签名——防止任何人替别人发布子密钥。
 - Validator 与 GetKey 端侧均走同一解析：框架 → 绑定 → 验签，全过才算数。
+- 多值竞争时 validator `Select` 按签名内的 `bucket` 选择最大且验签合法的记录；
+  畸形/旧记录不能遮蔽较新的子密钥，全部无效则报错。
 
 ## 密钥轮换 **[must]**
 
@@ -227,5 +234,8 @@ crypto/rand 抽取索引，不使用可种子化的 PRNG（批次排列是可观
 ## Transport
 
 - libp2p：TCP transport，Noise 安全（X25519 + ChaCha20-Poly1305），yamux 多路复用。
-- 应用层帧：4-byte big-endian 长度 + payload，上限 1 MB。
+- 应用层帧：4-byte big-endian 长度 + payload，上限 1 MB；onion 协议更严格地
+  只接受单帧 `WireSize`。
+- 单发 CLI / bridge 的 `wait_flushed` 在入口 mix 清空且所有入口派发（含到第一跳
+  的 stream 写完成）结束后才返回，避免进程退出截断在途包。
 - Relay 发现：Kademlia DHT rendezvous（`np4-relay`）；mDNS helper 存在但无生产调用。

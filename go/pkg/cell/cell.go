@@ -74,7 +74,19 @@ func NewMsgID() ([]byte, error) {
 
 // Seal wraps content in a padded cell with the given msg_id, payload type,
 // and auth tag, returning the full Size-byte cell.
+func validType(typ Type) bool {
+	switch typ {
+	case TypeDummy, TypeText, TypeAck:
+		return true
+	default:
+		return false
+	}
+}
+
 func Seal(msgID []byte, typ Type, tag []byte, content []byte) ([]byte, error) {
+	if !validType(typ) {
+		return nil, fmt.Errorf("%w: unknown type %#x", ErrInvalidCell, byte(typ))
+	}
 	if len(msgID) != idSize {
 		return nil, fmt.Errorf("%w: msg_id %d bytes, want %d", ErrInvalidCell, len(msgID), idSize)
 	}
@@ -112,8 +124,11 @@ func Open(c []byte) (msgID []byte, typ Type, tag []byte, content []byte, err err
 	if overhead+contentLen > Size {
 		return nil, 0, nil, nil, fmt.Errorf("%w: content_len %d exceeds capacity", ErrInvalidCell, contentLen)
 	}
-	msgID = append([]byte(nil), c[:idSize]...)
 	typ = Type(c[idSize])
+	if !validType(typ) {
+		return nil, 0, nil, nil, fmt.Errorf("%w: unknown type %#x", ErrInvalidCell, byte(typ))
+	}
+	msgID = append([]byte(nil), c[:idSize]...)
 	tag = c[idSize+typeSize : idSize+typeSize+tagSize]
 	return msgID, typ, tag, c[overhead : overhead+contentLen], nil
 }

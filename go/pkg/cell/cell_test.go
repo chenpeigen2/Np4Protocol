@@ -113,10 +113,18 @@ func TestOpenRejectsWrongSize(t *testing.T) {
 	}
 }
 
+func TestOpenRejectsUnknownType(t *testing.T) {
+	c, _ := sealText(t, []byte("payload"))
+	c[idSize] = 0x7f // not dummy/text/ack
+	if _, _, _, _, err := Open(c); err == nil {
+		t.Fatal("unknown cell type was accepted")
+	}
+}
+
 func TestOpenRejectsBadLengthField(t *testing.T) {
 	c := make([]byte, Size)
-	c[idSize+typeSize+tagSize] = 0xff     // content_len = 65280 > capacity
-	c[idSize+typeSize+tagSize+1] = 0xff   //
+	c[idSize+typeSize+tagSize] = 0xff   // content_len = 65280 > capacity
+	c[idSize+typeSize+tagSize+1] = 0xff //
 	if _, _, _, _, err := Open(c); err == nil {
 		t.Fatal("expected error for bad content_len")
 	}

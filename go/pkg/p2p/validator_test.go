@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"bytes"
 	"encoding/base32"
 	"testing"
 
@@ -103,6 +104,52 @@ func TestNp4ValidatorRejectsForgery(t *testing.T) {
 	}
 	if err := (np4Validator{}).Validate(keyFor(t, victimID), rec); err == nil {
 		t.Fatal("forged subkey signature accepted")
+	}
+}
+
+func TestNp4ValidatorSelectPicksNewestSignedBucket(t *testing.T) {
+	priv, _, err := ic.GenerateEd25519Key(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := peer.IDFromPrivateKey(priv)
+	encode := func(bucket int64, fill byte) []byte {
+		pub := bytes.Repeat([]byte{fill}, 32)
+		rec, err := pathsel.EncodeRotationRecord(priv.GetPublic(), bucket, pub, func(msg []byte) []byte {
+			sig, err := priv.Sign(msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return sig
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	older := encode(10, 0x11)
+	newer := encode(12, 0x22)
+	v := np4Validator{}
+	key := keyFor(t, pid)
+
+	idx, err := v.Select(key, [][]byte{older, newer})
+	if err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	if idx != 1 {
+		t.Fatalf("Select chose older bucket at index %d, want newest index 1", idx)
+	}
+	idx, err = v.Select(key, [][]byte{newer, older})
+	if err != nil || idx != 0 {
+		t.Fatalf("reversed Select = %d, %v; want 0, nil", idx, err)
+	}
+	// Malformed values are skipped rather than shadowing a valid record.
+	idx, err = v.Select(key, [][]byte{{0x00}, older, []byte("garbage")})
+	if err != nil || idx != 1 {
+		t.Fatalf("Select with invalid entries = %d, %v; want valid index 1", idx, err)
+	}
+	if _, err := v.Select(key, [][]byte{{0x00}, []byte("garbage")}); err == nil {
+		t.Fatal("Select accepted only invalid records")
 	}
 }
 

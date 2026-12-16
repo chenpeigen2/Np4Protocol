@@ -84,9 +84,7 @@ func (b *boundedDatastore) GetSize(ctx context.Context, k ds.Key) (int, error) {
 	return b.inner.GetSize(ctx, k)
 }
 
-func (b *boundedDatastore) Delete(ctx context.Context, k ds.Key) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+func (b *boundedDatastore) deleteLocked(ctx context.Context, k ds.Key) error {
 	exists, err := b.inner.Has(ctx, k)
 	if err != nil && !errors.Is(err, ds.ErrNotFound) {
 		return err
@@ -98,6 +96,12 @@ func (b *boundedDatastore) Delete(ctx context.Context, k ds.Key) error {
 		b.count--
 	}
 	return nil
+}
+
+func (b *boundedDatastore) Delete(ctx context.Context, k ds.Key) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.deleteLocked(ctx, k)
 }
 
 func (b *boundedDatastore) Query(ctx context.Context, q dsq.Query) (dsq.Results, error) {
@@ -145,7 +149,7 @@ func (bb *boundedBatch) Commit(ctx context.Context) error {
 	for _, op := range bb.ops {
 		var err error
 		if op.del {
-			err = bb.b.inner.Delete(ctx, op.key)
+			err = bb.b.deleteLocked(ctx, op.key)
 		} else {
 			err = bb.b.putLocked(ctx, op.key, op.value)
 		}

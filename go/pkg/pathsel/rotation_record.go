@@ -53,6 +53,9 @@ func EncodeRotationRecord(masterPub ic.PubKey, bucket int64, x25519Pub []byte, s
 	if sign == nil {
 		return nil, fmt.Errorf("%w: nil signer", ErrBadRecord)
 	}
+	if bucket < 0 {
+		return nil, fmt.Errorf("%w: negative bucket %d", ErrBadRecord, bucket)
+	}
 	if len(x25519Pub) != x25519PubLen {
 		return nil, fmt.Errorf("%w: x25519 pub %d bytes", ErrBadRecord, len(x25519Pub))
 	}
@@ -80,33 +83,45 @@ func EncodeRotationRecord(masterPub ic.PubKey, bucket int64, x25519Pub []byte, s
 // binding (the anti-poisoning check — unchanged from v1), and the master's
 // signature over the subkey. Returns the verified X25519 subkey.
 func ParseRotationRecord(pid peer.ID, value []byte) ([]byte, error) {
+	pub, _, err := ParseRotationRecordInfo(pid, value)
+	return pub, err
+}
+
+// ParseRotationRecordInfo is ParseRotationRecord plus the signed rotation
+// bucket. DHT Select uses the bucket to prefer the newest record among
+// replayed/old values instead of accepting whichever value happened to sort
+// first.
+func ParseRotationRecordInfo(pid peer.ID, value []byte) ([]byte, int64, error) {
 	if len(value) != rotationRecSize {
-		return nil, fmt.Errorf("%w: size %d, want %d", ErrBadRecord, len(value), rotationRecSize)
+		return nil, 0, fmt.Errorf("%w: size %d, want %d", ErrBadRecord, len(value), rotationRecSize)
 	}
 	master, err := ic.UnmarshalPublicKey(value[:edMarshaledLen])
 	if err != nil {
-		return nil, fmt.Errorf("%w: master key: %v", ErrBadRecord, err)
+		return nil, 0, fmt.Errorf("%w: master key: %v", ErrBadRecord, err)
 	}
 	bound, err := peer.IDFromPublicKey(master)
 	if err != nil {
-		return nil, fmt.Errorf("%w: master key id: %v", ErrBadRecord, err)
+		return nil, 0, fmt.Errorf("%w: master key id: %v", ErrBadRecord, err)
 	}
 	if bound != pid {
-		return nil, fmt.Errorf("%w: master key binds to peer %s, wanted %s", ErrBadRecord, bound, pid)
+		return nil, 0, fmt.Errorf("%w: master key binds to peer %s, wanted %s", ErrBadRecord, bound, pid)
 	}
 	bucket := int64(binary.BigEndian.Uint64(value[edMarshaledLen : edMarshaledLen+bucketLen]))
+	if bucket < 0 {
+		return nil, 0, fmt.Errorf("%w: negative bucket %d", ErrBadRecord, bucket)
+	}
 	x25519Pub := value[edMarshaledLen+bucketLen : edMarshaledLen+bucketLen+x25519PubLen]
 	sig := value[edMarshaledLen+bucketLen+x25519PubLen:]
 	ok, err := master.Verify(rotationMessage(bucket, x25519Pub), sig)
 	if err != nil {
-		return nil, fmt.Errorf("%w: signature check: %v", ErrBadRecord, err)
+		return nil, 0, fmt.Errorf("%w: signature check: %v", ErrBadRecord, err)
 	}
 	if !ok {
-		return nil, fmt.Errorf("%w: subkey signature invalid", ErrBadRecord)
+		return nil, 0, fmt.Errorf("%w: subkey signature invalid", ErrBadRecord)
 	}
 	out := make([]byte, x25519PubLen)
 	copy(out, x25519Pub)
-	return out, nil
+	return out, bucket, nil
 }
 
 // PublishKey stores the node's current rotation record in the DHT under
