@@ -92,7 +92,7 @@ Sent (mix) to 12D3KooW...
 | `--hops` | `3` | 洋葱路径的中间 relay 数（需 ≤ 在线 relay 数；bootstrap 兼任 relay 时算一个） |
 | `--rendezvous` | `np4-network` | DHT rendezvous 字符串 |
 | `--identity` | `~/.np4/identity` | 持久身份文件（配套 `.keys` 子密钥侧车） |
-| `--dummy-rate` | `0.5` | cover traffic 均值 cell/s（0=关闭） |
+| `--dummy-rate` | `1.0` | cover traffic 均值 cell/s（0=关闭） |
 | `--ingress-rate` | `100` | per-peer 洋葱入口令牌桶 cell/s（0=不限） |
 
 ## 语义与限制（重要）

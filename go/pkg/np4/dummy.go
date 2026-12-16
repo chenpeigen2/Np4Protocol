@@ -2,7 +2,9 @@ package np4
 
 import (
 	"context"
+	crand "crypto/rand"
 	"fmt"
+	"math/big"
 	"math/rand/v2"
 	"os"
 	"sync"
@@ -117,28 +119,66 @@ func (n *Node) pickDummyDest() (peer.ID, []byte, bool) {
 // dummyPath builds the relay leg toward dest. Routed nodes reuse the normal
 // path selector (same distribution as real sends — reusing anything else
 // would make dummies distinguishable by path shape). The bootstrap has no
-// selector: it picks a random other relay directly, and in a single-relay
-// deployment there is none — cover traffic then comes from clients only.
+// selector: it picks up to its configured hop count of distinct relays (the
+// same shape clients use), and in a single-relay deployment there is none —
+// cover traffic then comes from clients only.
 func (n *Node) dummyPath(dest peer.ID) ([]onion.Hop, error) {
 	if n.pathSel != nil {
 		ctx, cancel := context.WithTimeout(n.ctx, 10*time.Second)
 		defer cancel()
 		return n.pathSel.Pick(ctx, n.ID(), dest)
 	}
-	finder := &pathsel.DHTFinder{DHT: n.dht, Timeout: 5 * time.Second}
+	finder := &pathsel.DHTFinder{
+		DHT:          n.dht,
+		Timeout:      5 * time.Second,
+		BucketPeriod: n.identity.BucketPeriod(),
+	}
 	relays, err := finder.FindRelays(n.ctx)
 	if err != nil {
 		return nil, err
 	}
-	eligible := make([]onion.Hop, 0, len(relays))
+	return selectBootstrapDummyRelays(relays, n.ID(), dest, n.hops)
+}
+
+// selectBootstrapDummyRelays chooses up to maxHops distinct relays (excluding
+// self and destination) using fresh crypto/rand. If the topology has fewer
+// eligible relays than configured, it uses all available instead of failing
+// cover injection.
+func selectBootstrapDummyRelays(relays []pathsel.PeerInfo, self, dest peer.ID, maxHops int) ([]onion.Hop, error) {
+	seen := make(map[peer.ID]struct{}, len(relays))
+	eligible := make([]pathsel.PeerInfo, 0, len(relays))
 	for _, r := range relays {
-		if r.ID == n.ID() || r.ID == dest || len(r.ECDHPub) == 0 {
+		if r.ID == self || r.ID == dest || len(r.ECDHPub) == 0 {
 			continue
 		}
-		eligible = append(eligible, onion.Hop{PeerID: r.ID, ECDHPub: r.ECDHPub})
+		if _, dup := seen[r.ID]; dup {
+			continue
+		}
+		seen[r.ID] = struct{}{}
+		eligible = append(eligible, r)
 	}
 	if len(eligible) == 0 {
 		return nil, nil
 	}
-	return []onion.Hop{eligible[rand.IntN(len(eligible))]}, nil
+	hops := maxHops
+	if hops < 1 {
+		hops = 1
+	}
+	if hops > len(eligible) {
+		hops = len(eligible)
+	}
+	chosen := make([]onion.Hop, 0, hops)
+	for i := 0; i < hops; i++ {
+		n, err := crand.Int(crand.Reader, big.NewInt(int64(len(eligible)-i)))
+		if err != nil {
+			return nil, err
+		}
+		pick := i + int(n.Int64())
+		eligible[i], eligible[pick] = eligible[pick], eligible[i]
+		chosen = append(chosen, onion.Hop{
+			PeerID:  eligible[i].ID,
+			ECDHPub: eligible[i].ECDHPub,
+		})
+	}
+	return chosen, nil
 }

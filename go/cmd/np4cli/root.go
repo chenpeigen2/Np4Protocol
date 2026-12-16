@@ -55,7 +55,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&rendezvous, "rendezvous", "np4-network", "DHT rendezvous")
 	rootCmd.PersistentFlags().IntVar(&hops, "hops", 3, "Number of mix hops")
 	rootCmd.PersistentFlags().StringVar(&identityPath, "identity", defaultID, "Persistent identity file")
-	rootCmd.PersistentFlags().Float64Var(&dummyRate, "dummy-rate", 0.5, "Cover traffic mean cells/second (0 = disable)")
+	rootCmd.PersistentFlags().Float64Var(&dummyRate, "dummy-rate", np4.ProductionDummyRate, "Cover traffic mean cells/second (0 = disable)")
 	rootCmd.PersistentFlags().Float64Var(&ingressRate, "ingress-rate", np4.ProductionIngressRate, "Per-peer onion ingress cells/second (0 = unlimited)")
 }
 

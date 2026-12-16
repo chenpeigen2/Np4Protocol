@@ -448,6 +448,27 @@ func sendRawTo(t *testing.T, from, to *Node, wire []byte) {
 // refresh when dummy traffic lands — this test produces the numbers.
 // Assertions stay tolerance-based (within the chance band); the printed
 // control/mixed/mixed+cover comparison is the deliverable.
+// TestProductionCoverRateBaseline re-measures the shipped cover-traffic
+// default. The default must be dense enough to return timing correlation to
+// chance; 0.5 cells/s measured above chance (0.45 vs ~0.35 chance), so 1.0 is
+// the production floor. The dense 5.0 run remains as the stronger baseline.
+func TestProductionCoverRateBaseline(t *testing.T) {
+	if ProductionDummyRate < 1.0 {
+		t.Fatalf("ProductionDummyRate = %.2f, want >= 1.0 (measured floor)", ProductionDummyRate)
+	}
+	res := runAnonymityExperiment(t, false, ProductionDummyRate)
+	chanceMean, chanceStd := monteCarloBaseline(res.sends, res.egress)
+	tolerance := chanceStd*3 + 0.08
+	t.Logf("attacker precision at production cover %.2f: %.2f chance=%.2f±%.2f",
+		ProductionDummyRate, res.precision, chanceMean, chanceStd)
+	if res.delivered != anSends {
+		t.Fatalf("production cover lost real messages: delivered %d/%d", res.delivered, anSends)
+	}
+	if res.precision > chanceMean+tolerance {
+		t.Fatalf("production cover precision %.2f exceeds chance %.2f±%.2f", res.precision, chanceMean, chanceStd)
+	}
+}
+
 func TestCoverTrafficDilutesTimingCorrelation(t *testing.T) {
 	const coverRate = 5.0 // cells/s per client — dense, to show the effect
 

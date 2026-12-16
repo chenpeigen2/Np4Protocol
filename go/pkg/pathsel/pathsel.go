@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"time"
 
+	"Np4Protocol/go/pkg/identity"
 	"Np4Protocol/go/pkg/onion"
 
 	dht "github.com/libp2p/go-libp2p-kad-dht"
@@ -75,6 +76,7 @@ func (s *Selector) Pick(ctx context.Context, self peer.ID, exclude ...peer.ID) (
 	destWasCandidate := false
 
 	eligible := make([]PeerInfo, 0, len(candidates))
+	seenEligible := make(map[peer.ID]struct{}, len(candidates))
 	for _, c := range candidates {
 		if _, skip := excluded[c.ID]; skip {
 			if len(exclude) > 0 && c.ID == dest {
@@ -85,6 +87,10 @@ func (s *Selector) Pick(ctx context.Context, self peer.ID, exclude ...peer.ID) (
 		if len(c.ECDHPub) == 0 {
 			continue
 		}
+		if _, dup := seenEligible[c.ID]; dup {
+			continue
+		}
+		seenEligible[c.ID] = struct{}{}
 		eligible = append(eligible, c)
 	}
 	if len(eligible) < s.Hops {
@@ -118,8 +124,9 @@ const ecdhKeyPrefix = "/np4/ecdh/"
 
 // DHTFinder finds relays via a libp2p Kademlia DHT. Implements Finder.
 type DHTFinder struct {
-	DHT     *dht.IpfsDHT
-	Timeout time.Duration
+	DHT          *dht.IpfsDHT
+	Timeout      time.Duration
+	BucketPeriod time.Duration // 0 = identity.RotationPeriod
 }
 
 // maxRelayLookups bounds how many relay candidates one FindRelays call
@@ -171,7 +178,18 @@ examined:
 }
 
 func (f *DHTFinder) lookupKey(ctx context.Context, pid peer.ID) ([]byte, error) {
-	return GetKey(ctx, f.DHT, pid)
+	pub, bucket, err := GetKeyInfo(ctx, f.DHT, pid)
+	if err != nil {
+		return nil, err
+	}
+	period := f.BucketPeriod
+	if period <= 0 {
+		period = identity.RotationPeriod
+	}
+	if err := CheckRotationRecordFreshness(bucket, time.Now(), period); err != nil {
+		return nil, err
+	}
+	return pub, nil
 }
 
 // GetKey reads a peer's rotation record from the DHT and returns the
@@ -180,10 +198,17 @@ func (f *DHTFinder) lookupKey(ctx context.Context, pid peer.ID) ([]byte, error) 
 // over the subkey all verify before the key is trusted. A sender uses this
 // key for the final onion layer AND the sender-auth tag.
 func GetKey(ctx context.Context, d *dht.IpfsDHT, pid peer.ID) ([]byte, error) {
+	pub, _, err := GetKeyInfo(ctx, d, pid)
+	return pub, err
+}
+
+// GetKeyInfo is GetKey plus the signed rotation bucket so callers can
+// enforce record freshness.
+func GetKeyInfo(ctx context.Context, d *dht.IpfsDHT, pid peer.ID) ([]byte, int64, error) {
 	key := ecdhKeyPrefix + base32.StdEncoding.EncodeToString([]byte(pid))
 	value, err := d.GetValue(ctx, key)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return ParseRotationRecord(pid, value)
+	return ParseRotationRecordInfo(pid, value)
 }

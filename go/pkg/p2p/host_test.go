@@ -24,6 +24,23 @@ func TestNewHost(t *testing.T) {
 	}
 }
 
+// TestHostHasResourceAndConnectionLimits pins the DoS-boundary defaults:
+// every host must carry libp2p's connection manager and resource manager so
+// open-admission peers cannot grow connections/streams/memory without bound.
+func TestHostHasResourceAndConnectionLimits(t *testing.T) {
+	h, err := NewHost(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	if h.ConnManager() == nil {
+		t.Fatal("host has no connection manager")
+	}
+	if h.Network().ResourceManager() == nil {
+		t.Fatal("host has no resource manager")
+	}
+}
+
 func TestTwoHostsConnect(t *testing.T) {
 	h1, err := NewHost(0)
 	if err != nil {

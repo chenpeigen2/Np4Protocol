@@ -101,10 +101,12 @@ const (
 	defaultContactRefresh = 30 * time.Second
 
 	// productionDummyRate is the cover-traffic mean wired into the
-	// production entrypoints (CLI, bridge, bootstrap). The library default
-	// stays 0 so tests and embeddings get deterministic traffic unless they
-	// opt in — the anonymity baseline measurement depends on that.
-	productionDummyRate = 0.5 // cells/s per node ≈ 1 cell per 2s
+	// production entrypoints (CLI, bridge, bootstrap). Measured floor: at
+	// 1.0 cell/s timing correlation returns below chance while keeping
+	// bandwidth modest (~8 KB/s per link); at 0.5 it stayed above chance.
+	// The library default stays 0 so tests and embeddings get deterministic
+	// traffic unless they opt in.
+	productionDummyRate = 1.0 // cells/s per node ≈ 1 cell per second
 
 	// defaultDirectBudget guards the unauthenticated direct protocol: far
 	// above any human chat pace, tight enough that a flood is throttled.
@@ -140,6 +142,7 @@ type Node struct {
 	relayMix  *mix.MixEngine[relayPacket]
 	dht       *dht.IpfsDHT
 	pathSel   *pathsel.Selector
+	hops      int           // configured path length (also aligns bootstrap cover paths)
 	bootstrap peer.AddrInfo // empty in direct-only and DHT-server modes
 
 	replay      *seenCache    // ephemeral onion keys seen by this node (anti-replay)
@@ -257,7 +260,7 @@ type config struct {
 	contactRefresh time.Duration
 
 	// dummyRate is the cover-traffic mean in cells/s (Poisson). The library
-	// default is 0 (deterministic tests); production entrypoints set 0.5.
+	// default is 0 (deterministic tests); production entrypoints use 1.0.
 	dummyRate float64
 
 	// testBucketPeriod shortens the identity key-rotation period. TEST-ONLY
@@ -324,7 +327,7 @@ func WithContactRefreshInterval(d time.Duration) Option {
 // WithDummyRate sets the cover-traffic mean in cells/s (Poisson process).
 // Zero disables dummy injection — the library default, so tests and
 // embeddings stay deterministic; production entrypoints (CLI, bridge,
-// bootstrap) enable 0.5. Dummies are protocol-identical to real packets
+// bootstrap) enable 1.0. Dummies are protocol-identical to real packets
 // (same path selection, same wire size, TypeDummy inside the innermost
 // cell) and receivers drop them before the dedup cache.
 func WithDummyRate(rate float64) Option { return func(c *config) { c.dummyRate = rate } }
@@ -376,6 +379,7 @@ func NewNode(port int, opts ...Option) (*Node, error) {
 		replay:      newSeenCache(replayCacheCapacity),
 		seenMsg:     newSeenCache(seenMsgCapacity),
 		dispatchSem: make(chan struct{}, maxFlushConcurrency),
+		hops:        cfg.hops,
 		contacts:    make(map[peer.ID][]byte),
 		contactSeen: make(map[peer.ID]time.Time),
 		pending:     make(map[string]peer.ID),
@@ -442,8 +446,12 @@ func NewNode(port int, opts ...Option) (*Node, error) {
 		// direct.
 		if len(cfg.bootstrap) > 0 {
 			n.pathSel = &pathsel.Selector{
-				Hops:   cfg.hops,
-				Finder: &pathsel.DHTFinder{DHT: kdht, Timeout: 15 * time.Second},
+				Hops: cfg.hops,
+				Finder: &pathsel.DHTFinder{
+					DHT:          kdht,
+					Timeout:      15 * time.Second,
+					BucketPeriod: n.identity.BucketPeriod(),
+				},
 			}
 		}
 	}
@@ -734,15 +742,31 @@ func (n *Node) PickPath(ctx context.Context, dest peer.ID) ([]peer.ID, error) {
 	return out, nil
 }
 
-// lookupDestPub fetches the destination's published ed25519 key from the DHT
-// and converts it to the X25519 pubkey used for the final onion layer.
+// lookupKeyFresh fetches a peer's verified rotation record and rejects
+// records whose signed bucket falls outside the acceptance window — an
+// attacker replaying only an old signed record cannot point senders at a
+// subkey the receiver has already destroyed.
+func (n *Node) lookupKeyFresh(ctx context.Context, pid peer.ID) ([]byte, error) {
+	pub, bucket, err := pathsel.GetKeyInfo(ctx, n.dht, pid)
+	if err != nil {
+		return nil, err
+	}
+	if err := pathsel.CheckRotationRecordFreshness(
+		bucket, time.Now(), n.identity.BucketPeriod()); err != nil {
+		return nil, fmt.Errorf("key record for %s: %w", pid, err)
+	}
+	return pub, nil
+}
+
+// lookupDestPub fetches the destination's published X25519 key from the DHT
+// and verifies the record is fresh enough to address a retained subkey.
 func (n *Node) lookupDestPub(dest peer.ID) ([]byte, error) {
 	if n.dht == nil {
 		return nil, errors.New("DHT not initialized")
 	}
 	ctx, cancel := context.WithTimeout(n.ctx, 5*time.Second)
 	defer cancel()
-	return pathsel.GetKey(ctx, n.dht, dest)
+	return n.lookupKeyFresh(ctx, dest)
 }
 
 // flushBatch is the entry MixEngine's onFlush callback: dispatches each
@@ -1148,7 +1172,7 @@ func (n *Node) ListPeers(ctx context.Context) ([]pathsel.PeerInfo, error) {
 		if pi.ID == n.ID() {
 			continue
 		}
-		ecdhPub, err := pathsel.GetKey(ctx, n.dht, pi.ID)
+		ecdhPub, err := n.lookupKeyFresh(ctx, pi.ID)
 		if err != nil {
 			continue // no key yet, stale record, or invalid binding
 		}

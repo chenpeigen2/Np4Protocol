@@ -41,7 +41,7 @@ type Config struct {
 	Bootstrap    string  `json:"bootstrap"`     // bootstrap node multiaddr; empty = direct-only mode
 	Hops         int     `json:"hops"`          // onion path length; 0 = protocol default (3)
 	Rendezvous   string  `json:"rendezvous"`    // empty = "np4-network"
-	DummyRate    float64 `json:"dummy_rate"`    // cover-traffic mean cells/s; 0 = production default (0.5); negative = off
+	DummyRate    float64 `json:"dummy_rate"`    // cover-traffic mean cells/s; 0 = production default (1.0); negative = off
 }
 
 // Request is the JSON body for Call.

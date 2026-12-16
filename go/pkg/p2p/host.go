@@ -18,7 +18,9 @@ import (
 )
 
 // NewHost creates a new libp2p host listening on the given TCP port.
-// Port 0 picks a random available port.
+// Port 0 picks a random available port. libp2p's defaults install both an
+// auto-scaling ResourceManager and a 160/192 ConnectionManager, bounding
+// connections, streams and memory under open-admission churn.
 func NewHost(port int) (host.Host, error) {
 	addr := fmt.Sprintf("/ip4/0.0.0.0/tcp/%d", port)
 
@@ -35,6 +37,7 @@ func NewHost(port int) (host.Host, error) {
 }
 
 // NewHostWithIdentity creates a libp2p host whose Peer ID is derived from the
+// same defaults (bounded resources + connection manager).
 // provided identity. Two hosts built from the same identity (e.g. loaded from
 // the same key file) produce the same stable Peer ID, fixing the random-Peer-ID
 // bug where every restart changed the node's address.

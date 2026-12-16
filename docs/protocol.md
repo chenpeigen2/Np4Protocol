@@ -21,18 +21,20 @@ Np4Protocol is a Mixnet-based anonymous communication protocol designed for meta
 - Replay 防线依赖内存缓存（eph_pub 固定 100k FIFO + msg_id 去重 100k）：重启清零、淘汰后窗口重开；去重保证不重复投递，残余风险为容量挤占，评估低危（2026-10-01 审查备案）。
 
 **已度量的基线**（`TestMiddleRelayUnlinkability` +
-`TestCoverTrafficDilutesTimingCorrelation`，60 条流，6 客户端，中间 relay
-时序关联攻击；2026-10-07 重测）：
+`TestProductionCoverRateBaseline` + `TestCoverTrafficDilutesTimingCorrelation`，
+60 条流，6 客户端，中间 relay 时序关联攻击；2026-12-16 重测）：
 
 | 场景 | 攻击者配对 precision |
 |---|---|
 | 无混洗（控制组） | 1.00 |
 | 正常混洗（实测） | 0.37 |
 | 完美混洗（Monte Carlo chance） | 0.37 ± 0.08 |
-| **混洗 + cover traffic（5 cell/s/客户端，实测）** | **0.12** |
+| **混洗 + 生产默认 cover（1.0 cell/s/客户端，实测）** | **0.30**（chance 0.37±0.08） |
+| **混洗 + 密集 cover（5 cell/s/客户端，实测）** | **0.12** |
 
-结论：混洗把时序关联攻击压到 chance 水平；叠加 cover traffic 后被压到
-**远低于 chance**——密集 dummy 使攻击者的最佳配对系统性选错（比瞎猜更差），
+结论：混洗把时序关联攻击压到 chance 水平；生产默认 1.0 cell/s cover 已回到
+chance 附近/以下（0.5 cell/s 实测 0.45，仍高于 chance，因此不作为默认）；
+5 cell/s 密集 cover 被压到 **远低于 chance**——密集 dummy 使攻击者系统性配错，
 同时真实消息 60/60 零丢失（dummy 永不挤占真实流量，见 Mix 参数表）。
 
 ## Architecture
@@ -141,6 +143,8 @@ layer_ciphertext = eph_pub(32) ‖ nonce(12) ‖ ChaCha20-Poly1305(flag ‖ rout
 - Validator 与 GetKey 端侧均走同一解析：框架 → 绑定 → 验签，全过才算数。
 - 多值竞争时 validator `Select` 按签名内的 `bucket` 选择最大且验签合法的记录；
   畸形/旧记录不能遮蔽较新的子密钥，全部无效则报错。
+- 端侧取 key 时再检查 bucket 时间窗：超前 >1 个 bucket 或早于保留窗
+  （默认 7 个 bucket / 7 天）均拒绝，防止只回放旧签名记录把发送者指向已被销毁的子密钥。
 
 ## 密钥轮换 **[must]**
 
@@ -173,7 +177,7 @@ v1 仅使用 `TypeAsync`（mix 送达）与 direct JSON 消息（`--insecure`）
 | 入口 batch | 10 条 / 500 ms | 发送端 |
 | relay batch | 10 条 / 200 ms | 每个中间 relay |
 | relay replay 缓存 | 100k 条 FIFO | ~3.2 MB |
-| cover traffic | Poisson 0.5 cell/s/节点 | 生产入口默认；`--dummy-rate` 可调，0=关 |
+| cover traffic | Poisson 1.0 cell/s/节点 | 生产入口默认；`--dummy-rate` 可调，0=关 |
 | flush 并发上限 | 64 | 反压而非无限 goroutine |
 
 延迟预算：最坏 ≈ 500ms + 3×200ms ≈ 1.1s。
@@ -184,12 +188,15 @@ crypto/rand 抽取索引，不使用可种子化的 PRNG（批次排列是可观
 
 ## Cover Traffic **[must]**
 
-无 cover 时，发送速率本身即活跃度指纹。所有启用 DHT 的节点以 **Poisson 过程**注入 dummy cell（均值 `--dummy-rate`，生产默认 0.5 cell/s ≈ 每 2 秒 1 条；0=关闭，库默认关闭以保证测量确定性）：
+无 cover 时，发送速率本身即活跃度指纹。所有启用 DHT 的节点以 **Poisson 过程**注入 dummy cell（均值 `--dummy-rate`，生产默认 1.0 cell/s ≈ 每秒 1 条；0=关闭，库默认关闭以保证测量确定性）：
 
 - **不可区分性**：真实路径选择 + 真实洋葱结构 + 恒定 wire 尺寸；与真实包唯一的差异是最内层 cell 的 `type=0x00`，任何 relay 不可见。receiver 在去重缓存**之前**静默丢弃，不产生事件。
 - **目的地选择**：随机联系人（排除自身与 bootstrap——终止于 bootstrap 的包会被它百分百识别为 dummy，见威胁模型）。
 - **让位语义**：mix 队列满时 dummy 被拒、真实流量优先；注入路径上任何失败静默跳过，绝不产生用户可见错误。
-- **入口点默认**：np4cli / bridge（嵌入客户端）/ bootstrap 均默认 0.5；bridge 传负值显式关闭。
+- **入口点默认**：np4cli / bridge（嵌入客户端）/ bootstrap 均默认 1.0；bridge 传负值显式关闭。
+- **Bootstrap 路径对齐**：多 relay 部署下 bootstrap 的 cover 路径按其 `--cover-hops`
+  （默认 3，与客户端 `--hops` 对齐）采样不同 relay，避免固定 1 跳的路径形状差异；
+  可用 relay 不足时使用全部可用 relay（单 relay 部署无其他 relay，故不注入）。
 
 ## 端到端送达回执（ACK）**[impl]**
 
@@ -234,6 +241,8 @@ crypto/rand 抽取索引，不使用可种子化的 PRNG（批次排列是可观
 ## Transport
 
 - libp2p：TCP transport，Noise 安全（X25519 + ChaCha20-Poly1305），yamux 多路复用。
+- 每个 host 默认启用 AutoScale ResourceManager（连接/流/内存硬上限）与
+  160/192 ConnectionManager，开放准入下连接churn 不会无界增长。
 - 应用层帧：4-byte big-endian 长度 + payload，上限 1 MB；onion 协议更严格地
   只接受单帧 `WireSize`。
 - 单发 CLI / bridge 的 `wait_flushed` 在入口 mix 清空且所有入口派发（含到第一跳

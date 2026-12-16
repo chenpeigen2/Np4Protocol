@@ -61,6 +61,22 @@ func TestPickExcludesListedPeers(t *testing.T) {
 	}
 }
 
+// TestPickDeduplicatesRelayCandidates: provider discovery can surface the
+// same relay more than once; a path must never contain the same peer twice.
+// Two duplicate candidates are still only one usable relay.
+func TestPickDeduplicatesRelayCandidates(t *testing.T) {
+	dir := t.TempDir()
+	id, err := identity.LoadOrCreate(filepath.Join(dir, "dup"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dup := TestPeer{ID: id.PeerID(), ECDHPub: id.ECDHPub()}
+	sel := Selector{Hops: 2, Finder: &FakeFinder{Peers: []TestPeer{dup, dup}}}
+	if _, err := sel.Pick(context.Background(), peer.ID("self")); !errors.Is(err, ErrNotEnoughRelays) {
+		t.Fatalf("duplicate candidates fulfilled a 2-hop path: %v", err)
+	}
+}
+
 func TestPickErrorsWhenNotEnough(t *testing.T) {
 	finder := &FakeFinder{Peers: []TestPeer{}}
 	sel := Selector{Hops: 3, Finder: finder}

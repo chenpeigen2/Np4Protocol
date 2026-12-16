@@ -76,7 +76,8 @@ BOOT=/ip4/<公网IP>/tcp/4000/p2p/12D3KooW...
 | `--web-host` | `127.0.0.1` | 仪表盘绑定地址（无鉴权 + CORS 全开，别暴露公网） |
 | `--allowlist` | 无 | 准入名单文件：每行一个 peer ID，热加载（5s 轮询）；**不配置 = 开放准入**；名单外节点在连接层即被拒；文件损坏 fail-closed |
 | `--relay-rate` | `10` | per-peer 洋葱入口令牌桶（cell/s，burst 50，0=不限） |
-| `--dummy-rate` | `0.5` | cover traffic 均值 cell/s（0=关闭） |
+| `--dummy-rate` | `1.0` | cover traffic 均值 cell/s（0=关闭） |
+| `--cover-hops` | `3` | cover traffic 洋葱路径长度（多 relay 部署时与客户端 `--hops` 对齐） |
 
 ### API 端点
 

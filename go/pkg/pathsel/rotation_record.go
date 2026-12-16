@@ -7,6 +7,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"time"
+
+	"Np4Protocol/go/pkg/identity"
 
 	dht "github.com/libp2p/go-libp2p-kad-dht"
 	ic "github.com/libp2p/go-libp2p/core/crypto"
@@ -122,6 +125,34 @@ func ParseRotationRecordInfo(pid peer.ID, value []byte) ([]byte, int64, error) {
 	out := make([]byte, x25519PubLen)
 	copy(out, x25519Pub)
 	return out, bucket, nil
+}
+
+// CheckRotationRecordFreshness bounds a signed record's bucket against the
+// current clock. The receiver retains private subkeys for RetentionWindow;
+// a record older than that points at a key that has already been destroyed,
+// so accepting it would make messages silently undecryptable. One bucket of
+// future clock skew is tolerated.
+func CheckRotationRecordFreshness(bucket int64, now time.Time, period time.Duration) error {
+	if period <= 0 {
+		period = identity.RotationPeriod
+	}
+	secs := int64(period / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	current := now.Unix() / secs
+	maxAge := int64(identity.RetentionWindow / period)
+	if maxAge < 1 {
+		maxAge = 1
+	}
+	if bucket > current+1 {
+		return fmt.Errorf("%w: bucket %d is ahead of current %d", ErrBadRecord, bucket, current)
+	}
+	if bucket < current-maxAge {
+		return fmt.Errorf("%w: bucket %d is older than retention window (current %d, max age %d buckets)",
+			ErrBadRecord, bucket, current, maxAge)
+	}
+	return nil
 }
 
 // PublishKey stores the node's current rotation record in the DHT under

@@ -38,7 +38,11 @@ func (n *Node) Directory(ctx context.Context) ([]DirEntry, error) {
 	}
 
 	isRelay := make(map[string]bool)
-	finder := &pathsel.DHTFinder{DHT: n.dht, Timeout: 5 * time.Second}
+	finder := &pathsel.DHTFinder{
+		DHT:          n.dht,
+		Timeout:      5 * time.Second,
+		BucketPeriod: n.identity.BucketPeriod(),
+	}
 	if relays, err := finder.FindRelays(ctx); err == nil {
 		for _, r := range relays {
 			isRelay[r.ID.String()] = true
